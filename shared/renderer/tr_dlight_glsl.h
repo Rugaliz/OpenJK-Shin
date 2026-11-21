@@ -141,6 +141,8 @@ static struct {
 	qboolean	failed;
 } dlightGlsl;
 
+static qboolean dlReplaying;	// (RB_DrawDeferredDlights is drawing the light passes kept for after the shadows)
+
 static qboolean ProjectDlightGLSL( void ) {
 	int				l, i;
 	glIndex_t		hitIndexes[SHADER_MAX_INDEXES];
@@ -268,6 +270,9 @@ static qboolean ProjectDlightGLSL( void ) {
 		qglUniform4fv( dlightGlsl.uniforms[1], 1, light );
 		qglUniform3f( dlightGlsl.uniforms[8], dl->transformedHalf[0], dl->transformedHalf[1], dl->transformedHalf[2] );
 		qglUniform3f( dlightGlsl.uniforms[2], dl->color[0], dl->color[1], dl->color[2] );
+#ifdef RD_VULKAN
+		VK_DlightMaskSelect( dlReplaying ? l : -1 );
+#endif
 		R_DrawElements( numIndexes, hitIndexes );
 
 		backEnd.pc.c_totalIndexes += numIndexes;
@@ -315,6 +320,14 @@ typedef struct {
 static std::vector<deferredDlight_t>	dlDeferred;
 static std::vector<float>				dlDeferredVertexes;
 static std::vector<glIndex_t>			dlDeferredIndexes;
+
+int RB_DeferredDlightBits( void ) {
+	int bits = 0;
+	for ( size_t i = 0; i < dlDeferred.size(); i++ ) {
+		bits |= dlDeferred[i].dlightBits;
+	}
+	return bits;
+}
 
 // The light pass of the opaque surface in tess, now or kept for after the shadows. qfalse as ProjectDlightGLSL.
 static qboolean RB_DlightPassGLSL( void ) {
@@ -373,6 +386,7 @@ void RB_DrawDeferredDlights( void ) {
 
 	qglDisableClientState( GL_COLOR_ARRAY );
 	qglEnableClientState( GL_TEXTURE_COORD_ARRAY );
+	dlReplaying = qtrue;
 	for ( size_t b = 0; b < dlDeferred.size(); b++ ) {
 		const deferredDlight_t *d = &dlDeferred[b];
 		const float *v = &dlDeferredVertexes[(size_t)d->firstVertex * DLIGHT_DEFERRED_FLOATS];
@@ -407,6 +421,10 @@ void RB_DrawDeferredDlights( void ) {
 		}
 	}
 
+	dlReplaying = qfalse;
+#ifdef RD_VULKAN
+	VK_DlightMaskSelect( -1 );
+#endif
 	tess.numVertexes = tess.numIndexes = 0;
 	tess.dlightBits = 0;
 	backEnd.currentEntity = savedEntity;

@@ -1056,7 +1056,7 @@ static void Emit( GLenum mode, const source_t &position, const source_t &color, 
 	{
 		memcpy( shadow.toWorld, gl.uniformToWorld, sizeof( shadow.toWorld ) );
 		shadow.shadow[0] = gl.uniformShadow;
-		shadow.shadow[1] = shadow.shadow[2] = shadow.shadow[3] = 0.0f;
+		VK_DlightMaskConstants( shadow.shadow + 1 );
 	}
 	VK_Draw( &key, &dynamic, &constants, texture0, texture1, &geometry, gl.program ? &shadow : NULL );
 }

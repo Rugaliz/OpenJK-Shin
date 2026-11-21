@@ -16,7 +16,8 @@ layout(push_constant) uniform Constants
 	vec4 lightHalf;		// xyz: a light along a line, from light.xyz to an end (0 for a light at a point)
 #ifdef RAY_QUERY
 	vec4 toWorld0, toWorld1, toWorld2;	// from the space of the surface to the world (vkDlightShadow_t)
-	vec4 shadow;						// x: 1 for the rays
+	vec4 shadow;						// x: 1 for the rays; y: the channel + 1 of uLightMask that has the light's
+										// shadow (0: none, send rays), zw: where the view starts in it
 #endif
 } pc;
 
@@ -27,6 +28,9 @@ layout(set = 1, binding = 0) uniform accelerationStructureEXT uScene;
 #define RT_ALPHA_ATLAS 1
 #define RT_ALPHA_DATA 2
 #include "rt_alpha.glsl"
+// the shadows of up to four lights on the view's opaque surfaces, traced once a pixel in the pause of the characters'
+// shadows (post_rt_dlights.frag), with this frame's characters
+layout(set = 1, binding = 3) uniform sampler2D uLightMask;
 #endif
 
 layout(location = 0) in vec3 vPos;
@@ -121,7 +125,10 @@ void main()
 		float tMin = pc.shadow.x > 1.5 ? 8.0 : 0.5;
 		vec3 n = dot(wN, wN) > 1e-12 ? normalize(wN) : vec3(0.0);
 		float seen;
-		if (dot(wHalf, wHalf) > 1e-6) {
+		if (pc.shadow.y > 0.5) {
+			ivec2 at = clamp(ivec2(gl_FragCoord.xy - pc.shadow.zw), ivec2(0), textureSize(uLightMask, 0) - 1);
+			seen = texelFetch(uLightMask, at, 0)[int(pc.shadow.y - 0.5)];
+		} else if (dot(wHalf, wHalf) > 1e-6) {
 			// a line: points spread along it (eight), moved by a different amount at every pixel. Every
 			// other one goes first, over the whole line; only where they disagree (the edge of a shadow) are the ones
 			// between them traced too, as elsewhere the whole line is seen, or hidden, from the pixel: half the rays

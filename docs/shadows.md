@@ -195,6 +195,18 @@ known only after the dynamic lights are drawn, so these rays see them as they we
 second and more that is not to be seen); from a character's own skin the rays start 8 units out, so that the frame
 before's copy of it does not shadow it where it has moved since. A light at a point gets one ray.
 
+With the characters' shadows on, the light passes of the opaque surfaces are drawn after them (see the shadow maps
+above), and the shadows of their lights are traced in the same pause instead: the four lights that take the most of
+the view (their reach against how far they are) get one channel each of an image the size of the ray traced shadows
+(`r_rtScale`), traced once a pixel where the light reaches and is bright enough to see, against the level and this
+frame's characters (so a fighter blocks the saber's light where they are now, from their own skin too), and brought to
+the size of the view by the depth. The light passes of those surfaces read it instead of sending rays of their own;
+other lights, and passes drawn at other times (fogged surfaces, what is see-through), still send their own.
+`r_rtLightMasks 0` makes every pass send its own rays, as before. On the Radeon RX 7800 XT at 3440 x 1440 with a lit
+saber close up, the lights' rays took 0.50 ms a frame that way (0.42 the pass, 0.08 the light passes), against 0.72
+ms with the rays in the light passes. (With more than one light, a duel, the pass should gain more, as it reads the
+depth and builds the point once for up to four lights; not measured yet.)
+
 Grates, fences and foliage are flat surfaces whose texture is cut out by an alpha test (or, for see-through ones,
 blended by its alpha). For the rays they block only where the texture is there: a light behind a grate throws the
 grate's pattern, leaves throw the shapes of leaves. The alpha of every such texture of the level (up to 256 of them)

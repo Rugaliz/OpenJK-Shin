@@ -47,7 +47,7 @@ enum {
 	PASS_SSAO, PASS_SSAO_BLUR, PASS_BLOOM_DOWN, PASS_BLOOM_UP, PASS_COMPOSITE,
 	PASS_SMAA_EDGES, PASS_SMAA_WEIGHTS, PASS_SMAA_BLEND, PASS_GAMMA, PASS_SHARPEN, PASS_SHADOW, PASS_SHADOW_MUL,
 	PASS_SHAFTS, PASS_SHAFTS_ADD, PASS_EYE, PASS_RT_DEBUG,
-	PASS_RT_SHADOW, PASS_RT_UPSAMPLE, PASS_COUNT
+	PASS_RT_SHADOW, PASS_RT_UPSAMPLE, PASS_RT_DLIGHTS, PASS_COUNT
 };
 
 typedef struct {
@@ -77,6 +77,7 @@ static const passInfo_t passInfos[PASS_COUNT] = {
 	{ vk_spirv_post_rt_debug_frag, sizeof( vk_spirv_post_rt_debug_frag ), false, false, true },
 	{ vk_spirv_post_rt_shadow_frag, sizeof( vk_spirv_post_rt_shadow_frag ), false, false, true },
 	{ vk_spirv_post_rt_upsample_frag, sizeof( vk_spirv_post_rt_upsample_frag ), false },
+	{ vk_spirv_post_rt_dlights_frag, sizeof( vk_spirv_post_rt_dlights_frag ), false, false, true },
 };
 
 typedef struct {
@@ -123,6 +124,11 @@ static struct {
 	bool				softFailed;
 	postImage_t			rtShadow;					// the ray traced shadows before the blur (RtShadowSize)
 	postImage_t			rtBlur;						// blurred one way, at that size
+	postImage_t			dlMask, dlMaskFull;			// the dynamic lights' shadows (DlightMasks): traced, at the view's size
+	signed char			dlChannel[MAX_DLIGHTS];		// the channel of each light's shadow in them, -1 none
+	bool				dlMaskReady;				// for the view being drawn
+	int					dlCurrent;					// the channel of the light pass being drawn, -1 none
+	float				dlCorner[2];				// where the view starts in the framebuffer (its top left)
 	vkRtBuffer_t		rtCasters[VK_FRAMES_IN_FLIGHT];	// their casters (RT_CASTER_SECTIONS lots a frame, read by address)
 	int					rtCastersFrame[VK_FRAMES_IN_FLIGHT], rtCastersUsed[VK_FRAMES_IN_FLIGHT];
 	postImage_t			shaftsA, shaftsB;			// light shafts: the sky near the sun, then blurred towards it
@@ -272,6 +278,13 @@ static void FreeImages( void )
 	FreeImage( &post.shadow );
 	FreeImage( &post.rtShadow );
 	FreeImage( &post.rtBlur );
+	if ( post.dlMaskFull.view )
+	{
+		VK_DrawSetLightMask( VK_NULL_HANDLE );	// (the GPU is idle: see EnsureImages)
+	}
+	FreeImage( &post.dlMask );
+	FreeImage( &post.dlMaskFull );
+	post.dlMaskReady = false;
 	FreeImage( &post.shaftsA );
 	FreeImage( &post.shaftsB );
 	FreeImage( &post.lum );
@@ -318,7 +331,8 @@ static bool EnsureImages( int width, int height )
 		&& NewImage( &post.shaftsB, Q_max( width / LIGHT_SHAFTS_SCALE, 2 ), Q_max( height / LIGHT_SHAFTS_SCALE, 2 ) )
 		&& NewImage( &post.lum, EYE_LUM_SIZE, EYE_LUM_SIZE ) && NewImage( &post.lumAverage, 1, 1 )
 		&& NewImage( &post.rtShadow, RtShadowSize( width ), RtShadowSize( height ) )
-		&& NewImage( &post.rtBlur, RtShadowSize( width ), RtShadowSize( height ) );
+		&& NewImage( &post.rtBlur, RtShadowSize( width ), RtShadowSize( height ) )
+		&& NewImage( &post.dlMask, RtShadowSize( width ), RtShadowSize( height ) ) && NewImage( &post.dlMaskFull, width, height );
 	for ( int i = 0; ok && i < POST_BLOOM_LEVELS; i++ )
 	{
 		ok = NewImage( &post.bloom[i], Q_max( width >> ( i + 1 ), 2 ), Q_max( height >> ( i + 1 ), 2 ) );
@@ -332,6 +346,7 @@ static bool EnsureImages( int width, int height )
 		FreeImages();
 		return false;
 	}
+	VK_DrawSetLightMask( post.dlMaskFull.view );	// (the GPU is idle, and nothing recorded since uses the sets)
 	post.width = width;
 	post.height = height;
 	return true;
@@ -708,7 +723,7 @@ static void Barrier( VkImage image, VkImageAspectFlags aspect, VkImageLayout fro
 	VK_ImageBarrier( vk.cmd, image, aspect, from, to, srcStage, srcAccess, dstStage, dstAccess );
 }
 
-#define RT_CASTER_SECTIONS	4	// the views a frame that can have ray traced shadows
+#define RT_CASTER_SECTIONS	8	// the views a frame that can have ray traced shadows, two each (the casters, the lights)
 
 static cvar_t *r_rtDebug;	// 1: the view darkened where rays to the sun are blocked (vk_rt.cpp), 2: that alone
 
@@ -1317,6 +1332,7 @@ render pass, so it ends the one that is open; the view's first draw opens anothe
 void VK_RT_BeginView( void )
 {
 	post.softReady = false;	// (the soft particles need the depth of this view, RB_SoftParticlesBegin)
+	post.dlMaskReady = false;	// (nor are the lights' shadows of the view before this one's, DlightMasks)
 	// the shadows of the characters stop the view's drawing to read its depth (shadow maps, ray traced): until then
 	// the multisampled colour is not resolved, only the depth (VK_ShadowPauseDone)
 	vk.skipColorResolve = RB_ShadowsPause() && !( backEnd.refdef.rdflags & RDF_NOWORLDMODEL ) && !backEnd.viewParms.isPortal;
@@ -1330,6 +1346,150 @@ void VK_RT_BeginView( void )
 	VK_EndRenderPass();
 	VK_DrawSetScene( VK_RT_Scene() );
 	VK_TimeEnd( time );
+}
+
+// the pixels of an image the size of the view a cover takes (0 to 1 from the bottom left: left, bottom, right, top),
+// with a margin of pixels (the image's rows go down from the top)
+static VkRect2D CoverArea( const float cover[4], const postImage_t *image, int margin )
+{
+	const int x0 = Q_max( (int)floorf( cover[0] * image->width ) - margin, 0 );
+	const int x1 = Q_min( (int)ceilf( cover[2] * image->width ) + margin, image->width );
+	const int y0 = Q_max( (int)floorf( ( 1.0f - cover[3] ) * image->height ) - margin, 0 );
+	const int y1 = Q_min( (int)ceilf( ( 1.0f - cover[1] ) * image->height ) + margin, image->height );
+	VkRect2D area = { { x0, y0 }, { (uint32_t)Q_max( x1 - x0, 1 ), (uint32_t)Q_max( y1 - y0, 1 ) } };
+	return area;
+}
+
+/*
+=================
+DlightMasks
+
+The shadows of the dynamic lights for the view's opaque surfaces, in the pause of the characters' shadows (the depth
+read, scene holding the level and this frame's characters): the four lights of the light passes kept for after the
+shadows (RB_DeferredDlightBits) that take the most of the view, one in each channel of post.dlMask, traced at
+r_rtScale and only where they reach (post_rt_dlights.frag), then brought to the view's size by the depth
+(post.dlMaskFull, which the light passes read: dlight.frag). Those passes then send no rays of their own; the other
+lights' do, as do passes drawn at other times (fogged surfaces, what is see-through).
+=================
+*/
+static void DlightMasks( VkAccelerationStructureKHR scene, postInput_t inputs[3], const float *view, int x, int y, int width, int height )
+{
+	memset( post.dlChannel, -1, sizeof( post.dlChannel ) );
+	post.dlMaskReady = false;
+	static cvar_t *masks = NULL;
+	if ( !masks )
+	{
+		masks = VK_CvarGet( "r_rtLightMasks", "1", CVAR_ARCHIVE_ND );	// 0: the light passes send their own rays
+	}
+	const int bits = ( masks->integer && R_DlightShadows() ) ? RB_DeferredDlightBits() : 0;
+	if ( !bits || !post.dlMask.image )
+	{
+		return;
+	}
+
+	// the lights that take the most of the view: their reach against how far they are
+	int chosen[4], numChosen = 0;
+	float scores[4];
+	for ( int l = 0; l < backEnd.refdef.num_dlights && l < MAX_DLIGHTS; l++ )
+	{
+		if ( !( bits & ( 1 << l ) ) )
+		{
+			continue;
+		}
+		const dlight_t *dl = &backEnd.refdef.dlights[l];
+		const float dist = Distance( dl->origin, backEnd.viewParms.ori.origin );
+		const float score = dl->reach * dl->reach / Q_max( dist * dist, dl->reach * dl->reach );
+		int k = numChosen < 4 ? numChosen++ : 4;
+		if ( k == 4 )
+		{
+			if ( score <= scores[3] )
+			{
+				continue;
+			}
+			k = 3;
+		}
+		for ( ; k > 0 && scores[k - 1] < score; k-- )
+		{
+			chosen[k] = chosen[k - 1];
+			scores[k] = scores[k - 1];
+		}
+		chosen[k] = l;
+		scores[k] = score;
+	}
+
+	const int slot = vk.frameIndex;
+	const VkDeviceSize sectionBytes = SHADOWMAP_MAX_RT * 20 * sizeof( float );
+	if ( !numChosen || post.rtCastersUsed[slot] >= RT_CASTER_SECTIONS )
+	{
+		return;
+	}
+	const VkDeviceSize offset = sectionBytes * post.rtCastersUsed[slot]++;
+	float *data = (float *)( (byte *)post.rtCasters[slot].mapped + offset );
+	float cover[4] = { 1.0f, 1.0f, 0.0f, 0.0f };
+	for ( int i = 0; i < numChosen; i++, data += 8 )
+	{
+		const dlight_t *dl = &backEnd.refdef.dlights[chosen[i]];
+		VectorCopy( dl->origin, data );
+		data[3] = dl->reach;
+		VectorCopy( dl->half, data + 4 );
+		data[7] = 0.0f;
+		const float r = dl->reach + VectorLength( dl->half );
+		const vec3_t mins = { dl->origin[0] - r, dl->origin[1] - r, dl->origin[2] - r };
+		const vec3_t maxs = { dl->origin[0] + r, dl->origin[1] + r, dl->origin[2] + r };
+		R_ShadowBoxRect( mins, maxs, cover );
+		post.dlChannel[chosen[i]] = (signed char)i;
+	}
+	if ( cover[2] <= cover[0] || cover[3] <= cover[1] )
+	{
+		memset( post.dlChannel, -1, sizeof( post.dlChannel ) );
+		return;
+	}
+
+	float push[32];
+	memcpy( push, view, 24 * sizeof( float ) );
+	const VkDeviceAddress address = post.rtCasters[slot].address + offset;
+	const uint32_t count = (uint32_t)numChosen;
+	memcpy( push + 24, &address, sizeof( address ) );
+	memcpy( push + 26, &count, sizeof( count ) );
+
+	const int time = VK_TimeBegin( "rt lights" );
+	const bool fullSize = post.dlMask.width == post.dlMaskFull.width && post.dlMask.height == post.dlMaskFull.height;
+	VkRect2D area = CoverArea( cover, fullSize ? &post.dlMaskFull : &post.dlMask, 1 );
+	inputs[1] = inputs[2] = postInput_t{};
+	RunPass( PASS_RT_DLIGHTS, fullSize ? &post.dlMaskFull : &post.dlMask, false, inputs, push, 28, &area, scene, true );
+	if ( !fullSize )
+	{
+		const float upsample[16] = {
+			view[0], view[1], view[2], view[3],
+			view[4], view[5], 0.0f, 0.0f,
+			(float)width / vk.width, (float)height / vk.height, (float)x / vk.width, (float)( vk.height - ( y + height ) ) / vk.height,
+			(float)post.dlMask.width, (float)post.dlMask.height, 1.0f / post.dlMask.width, 1.0f / post.dlMask.height };
+		area = CoverArea( cover, &post.dlMaskFull, 8 );
+		inputs[1] = Input( &post.dlMask );
+		RunPass( PASS_RT_UPSAMPLE, &post.dlMaskFull, false, inputs, upsample, 16, &area, VK_NULL_HANDLE, true );
+		inputs[1] = postInput_t{};
+	}
+	VK_TimeEnd( time );
+	post.dlCorner[0] = (float)x;
+	post.dlCorner[1] = (float)( vk.height - ( y + height ) );
+	post.dlMaskReady = true;
+}
+
+void VK_DlightMaskSelect( int dlight )
+{
+	post.dlCurrent = ( dlight >= 0 && dlight < MAX_DLIGHTS && post.dlMaskReady ) ? post.dlChannel[dlight] : -1;
+}
+
+void VK_DlightMaskConstants( float out[3] )
+{
+	if ( post.dlCurrent < 0 )
+	{
+		out[0] = out[1] = out[2] = 0.0f;
+		return;
+	}
+	out[0] = (float)( post.dlCurrent + 1 );
+	out[1] = post.dlCorner[0];
+	out[2] = post.dlCorner[1];
 }
 
 // After the shadows' pause: the passes resolve the colour again (if the pause did not come, the colour is resolved
@@ -1426,6 +1586,11 @@ void RB_RayTracedShadowsApply( const shadowMapCaster_t *casters, int numCasters,
 	const uint32_t count = (uint32_t)numCasters;
 	memcpy( push + 24, &address, sizeof( address ) );
 	memcpy( push + 26, &count, sizeof( count ) );
+
+	// the dynamic lights' shadows, in the same pause (the push constants' view part is theirs too)
+	DlightMasks( scene, inputs, push, x, y, width, height );
+	inputs[1] = inputs[2] = postInput_t{};
+
 	// Only where a shadow can fall: the part of the view the casters' areas cover (their rect, 0 to 1 from the bottom
 	// left), the rest white (no shadow). The traced image is r_rtScale of the view (RtShadowSize).
 	float cover[4] = { 1.0f, 1.0f, 0.0f, 0.0f };
@@ -1438,20 +1603,15 @@ void RB_RayTracedShadowsApply( const shadowMapCaster_t *casters, int numCasters,
 	}
 	if ( cover[2] <= cover[0] || cover[3] <= cover[1] )
 	{
-		return;	// (no shadow on the view: nothing darkened)
+		// (no shadow on the view: nothing darkened)
+		Barrier( vk.depthImage, depthAspects, VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL,
+			VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, VK_ACCESS_SHADER_READ_BIT, VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT,
+			VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT );
+		return;
 	}
-	// the pixels of an image this size the cover takes, with a margin of pixels (the image's rows go down from the top)
-	auto coverArea = [&cover]( const postImage_t *image, int margin ) {
-		const int x0 = Q_max( (int)floorf( cover[0] * image->width ) - margin, 0 );
-		const int x1 = Q_min( (int)ceilf( cover[2] * image->width ) + margin, image->width );
-		const int y0 = Q_max( (int)floorf( ( 1.0f - cover[3] ) * image->height ) - margin, 0 );
-		const int y1 = Q_min( (int)ceilf( ( 1.0f - cover[1] ) * image->height ) + margin, image->height );
-		VkRect2D area = { { x0, y0 }, { (uint32_t)Q_max( x1 - x0, 1 ), (uint32_t)Q_max( y1 - y0, 1 ) } };
-		return area;
-	};
 
 	time = VK_TimeBegin( "rt trace" );
-	VkRect2D area = coverArea( &post.rtShadow, 1 );
+	VkRect2D area = CoverArea( cover, &post.rtShadow, 1 );
 	RunPass( PASS_RT_SHADOW, &post.rtShadow, false, inputs, push, 28, &area, scene, true );
 	VK_TimeEnd( time );
 
@@ -1463,7 +1623,7 @@ void RB_RayTracedShadowsApply( const shadowMapCaster_t *casters, int numCasters,
 		1.0f, 0.0f, 0.0f, 0.0f,
 		(float)width / vk.width, (float)height / vk.height, (float)x / vk.width, (float)( vk.height - ( y + height ) ) / vk.height };
 	time = VK_TimeBegin( "rt blur" );
-	area = coverArea( &post.rtShadow, 5 );	// (the blur reaches 4 pixels)
+	area = CoverArea( cover, &post.rtShadow, 5 );	// (the blur reaches 4 pixels)
 	inputs[1] = Input( &post.rtShadow );
 	RunPass( PASS_SSAO_BLUR, &post.rtBlur, false, inputs, blur, 16, &area, VK_NULL_HANDLE, true );
 	blur[8] = 0.0f;
@@ -1480,7 +1640,7 @@ void RB_RayTracedShadowsApply( const shadowMapCaster_t *casters, int numCasters,
 		(float)post.rtShadow.width, (float)post.rtShadow.height, 1.0f / post.rtShadow.width, 1.0f / post.rtShadow.height };
 	if ( !fullSize )
 	{
-		area = coverArea( &post.shadow, 8 );
+		area = CoverArea( cover, &post.shadow, 8 );
 		inputs[1] = Input( &post.rtShadow );
 		RunPass( PASS_RT_UPSAMPLE, &post.shadow, false, inputs, upsample, 16, &area, VK_NULL_HANDLE, true );
 	}

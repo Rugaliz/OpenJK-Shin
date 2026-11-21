@@ -88,6 +88,11 @@ void		RB_ShadowMapsApply( const shadowMapCaster_t *casters, int numCasters, cons
 int			R_ShadowSetting( void );
 // whether the shadows of the characters stop the drawing of a view to read its depth (shadow maps, ray traced)
 qboolean	RB_ShadowsPause( void );
+// the dynamic lights (bits of backEnd.refdef.dlights) of the light passes kept for after the shadows (tr_dlight_glsl.h)
+int			RB_DeferredDlightBits( void );
+// where on the view a world box can be (0 to 1 from the bottom left: left, bottom, right, top), grown by what rect holds
+// already (rect[2] < rect[0]: nothing); all of the view if a corner of it is behind the eye (tr_shadow_volumes.h)
+void		R_ShadowBoxRect( const vec3_t mins, const vec3_t maxs, float rect[4] );
 
 // Ray traced (r_rayTracing, Setup > More Video > Ray Tracing, makes the shadows of every cg_shadows but 0 ray traced): the
 // renderer can (Vulkan with ray tracing, r_rtAvail), whether it is asked for (0 off, 1 on), and darkening the

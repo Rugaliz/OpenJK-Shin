@@ -42,6 +42,7 @@ static VkDescriptorSet			sceneSets[VK_FRAMES_IN_FLIGHT];
 static VkAccelerationStructureKHR	sceneHandles[VK_FRAMES_IN_FLIGHT];
 static VkBuffer					sceneAlpha[VK_FRAMES_IN_FLIGHT];	// (the alpha test's buffer it holds: a new one each level)
 static int						sceneFrames[VK_FRAMES_IN_FLIGHT];
+static VkSampler				maskSampler;	// (binding 3: the lights' shadows of the view, VK_DrawSetLightMask)
 static VkDescriptorSetLayout	descriptorSetLayout;
 static VkPipelineLayout			pipelineLayout;
 static VkDescriptorPool			descriptorPool;
@@ -429,6 +430,35 @@ set of this frame in flight is changed only when the structure is another one (i
 views, and the frame that last used the set is finished).
 =================
 */
+/*
+=================
+VK_DrawSetLightMask
+
+The image of the dynamic lights' shadows for the view's opaque surfaces (post_rt_dlights.frag), into binding 3 of the
+sets of both frames in flight (VK_NULL_HANDLE: a white one). Only while the GPU is idle and nothing recorded uses the
+sets (the image is made again, vk_post.cpp EnsureImages).
+=================
+*/
+void VK_DrawSetLightMask( VkImageView view )
+{
+	if ( !rayQueryDraws || !maskSampler )
+	{
+		return;
+	}
+	const VkDescriptorImageInfo image = { maskSampler, view ? view : VK_WhiteTexture()->view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL };
+	VkWriteDescriptorSet writes[VK_FRAMES_IN_FLIGHT];
+	for ( int i = 0; i < VK_FRAMES_IN_FLIGHT; i++ )
+	{
+		writes[i] = { VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET };
+		writes[i].dstSet = sceneSets[i];
+		writes[i].dstBinding = 3;
+		writes[i].descriptorCount = 1;
+		writes[i].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+		writes[i].pImageInfo = &image;
+	}
+	vkUpdateDescriptorSets( vk.device, VK_FRAMES_IN_FLIGHT, writes, 0, NULL );
+}
+
 void VK_DrawSetScene( VkAccelerationStructureKHR scene )
 {
 	if ( !rayQueryDraws )
@@ -671,11 +701,12 @@ void VK_InitDraw( void )
 		shaderInfo.pCode = vk_spirv_dlight_rt_frag;
 		VK_CheckResult( vkCreateShaderModule( vk.device, &shaderInfo, NULL, &dlightRayFragmentShader ), "vkCreateShaderModule" );
 		// the level's structure, and the atlas and the buffer of its alpha test (rt_alpha.glsl)
-		const VkDescriptorType sceneTypes[3] = { VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
-			VK_DESCRIPTOR_TYPE_STORAGE_BUFFER };
-		VkDescriptorSetLayoutBinding sceneBindings[3] = {};
-		VkDescriptorPoolSize scenePoolSizes[3];
-		for ( uint32_t i = 0; i < 3; i++ )
+		// (and the shadows of the dynamic lights traced for the view's opaque surfaces, post_rt_dlights.frag)
+		const VkDescriptorType sceneTypes[4] = { VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
+			VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER };
+		VkDescriptorSetLayoutBinding sceneBindings[4] = {};
+		VkDescriptorPoolSize scenePoolSizes[4];
+		for ( uint32_t i = 0; i < 4; i++ )
 		{
 			sceneBindings[i].binding = i;
 			sceneBindings[i].descriptorType = sceneTypes[i];
@@ -685,12 +716,12 @@ void VK_InitDraw( void )
 			scenePoolSizes[i].descriptorCount = VK_FRAMES_IN_FLIGHT;
 		}
 		VkDescriptorSetLayoutCreateInfo sceneLayoutInfo = { VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO };
-		sceneLayoutInfo.bindingCount = 3;
+		sceneLayoutInfo.bindingCount = 4;
 		sceneLayoutInfo.pBindings = sceneBindings;
 		VK_CheckResult( vkCreateDescriptorSetLayout( vk.device, &sceneLayoutInfo, NULL, &sceneSetLayout ), "vkCreateDescriptorSetLayout" );
 		VkDescriptorPoolCreateInfo scenePoolInfo = { VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO };
 		scenePoolInfo.maxSets = VK_FRAMES_IN_FLIGHT;
-		scenePoolInfo.poolSizeCount = 3;
+		scenePoolInfo.poolSizeCount = 4;
 		scenePoolInfo.pPoolSizes = scenePoolSizes;
 		VK_CheckResult( vkCreateDescriptorPool( vk.device, &scenePoolInfo, NULL, &scenePool ), "vkCreateDescriptorPool" );
 		VkDescriptorSetLayout sceneLayouts[VK_FRAMES_IN_FLIGHT];
@@ -706,6 +737,11 @@ void VK_InitDraw( void )
 		sceneAllocate.descriptorSetCount = VK_FRAMES_IN_FLIGHT;
 		sceneAllocate.pSetLayouts = sceneLayouts;
 		VK_CheckResult( vkAllocateDescriptorSets( vk.device, &sceneAllocate, sceneSets ), "vkAllocateDescriptorSets" );
+		VkSamplerCreateInfo samplerInfo = { VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO };
+		samplerInfo.magFilter = samplerInfo.minFilter = VK_FILTER_NEAREST;
+		samplerInfo.addressModeU = samplerInfo.addressModeV = samplerInfo.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+		VK_CheckResult( vkCreateSampler( vk.device, &samplerInfo, NULL, &maskSampler ), "vkCreateSampler" );
+		VK_DrawSetLightMask( VK_NULL_HANDLE );
 		setLayouts[1] = sceneSetLayout;
 	}
 
@@ -795,6 +831,11 @@ void VK_ShutdownDraw( void )
 		vkDestroyShaderModule( vk.device, dlightRayFragmentShader, NULL );
 		vkDestroyDescriptorPool( vk.device, scenePool, NULL );
 		vkDestroyDescriptorSetLayout( vk.device, sceneSetLayout, NULL );
+		if ( maskSampler )
+		{
+			vkDestroySampler( vk.device, maskSampler, NULL );
+			maskSampler = VK_NULL_HANDLE;
+		}
 		rayQueryDraws = false;
 	}
 	vkUnmapMemory( vk.device, geometryMemory );

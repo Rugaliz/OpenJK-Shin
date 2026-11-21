@@ -1090,7 +1090,7 @@ static void RB_ShadowRtArea( shadowMapCaster_t *e, const vec3_t mins, const vec3
 
 // Where on the view a world box can be (rect as RB_ShadowMapRect: 0 to 1 from the bottom left), all of the view if a
 // corner of it is behind the eye; grown by the box rect already holds (rect[2] < rect[0]: none yet)
-static void RB_ShadowBoxRect( const vec3_t mins, const vec3_t maxs, float rect[4] )
+void R_ShadowBoxRect( const vec3_t mins, const vec3_t maxs, float rect[4] )
 {
 	const float *m = backEnd.viewParms.world.modelMatrix;
 	const float *p = backEnd.viewParms.projectionMatrix;
@@ -1148,7 +1148,7 @@ static void RB_ShadowRtRect( const vec3_t mins, const vec3_t maxs, float floorZ,
 		AddPointToBounds( q, lo, hi );
 	}
 	lo[2] = Q_min( lo[2], bottom );
-	RB_ShadowBoxRect( lo, hi, rect );
+	R_ShadowBoxRect( lo, hi, rect );
 }
 
 // The faded shadows of a caster in the middle mid (the character found in the last frame nearest to it, or a new one),
@@ -1332,7 +1332,7 @@ static void RB_ShadowRtEntries( const vec3_t mins, const vec3_t maxs, float floo
 		const vec3_t reachHi = { maxs[0] + SHADOW_CONTACT_REACH, maxs[1] + SHADOW_CONTACT_REACH, maxs[2] + SHADOW_CONTACT_REACH };
 		e.rect[0] = e.rect[1] = 1.0f;
 		e.rect[2] = e.rect[3] = 0.0f;
-		RB_ShadowBoxRect( reachLo, reachHi, e.rect );
+		R_ShadowBoxRect( reachLo, reachHi, e.rect );
 		shRtEntries.push_back( e );
 	}
 }

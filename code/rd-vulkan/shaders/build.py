@@ -42,8 +42,8 @@ shaders = [("fixed.vert", "vert"), ("fixed.frag", "frag"), ("dlight.vert", "vert
            ("post_gamma.frag", "frag"), ("post_sharpen.frag", "frag"),
            ("post_shadow.frag", "frag"), ("post_shafts.frag", "frag"), ("post_eye.frag", "frag"),
            ("post_rt_debug.frag", "frag"), ("post_rt_shadow.frag", "frag"),
-           ("post_rt_upsample.frag", "frag")]
-RAY_QUERY = {"post_rt_debug.frag", "post_rt_shadow.frag"}  # (ray queries need SPIR-V 1.4: Vulkan 1.2)
+           ("post_rt_upsample.frag", "frag"), ("post_rt_dlights.frag", "frag")]
+RAY_QUERY = {"post_rt_debug.frag", "post_rt_shadow.frag", "post_rt_dlights.frag"}  # (ray queries need SPIR-V 1.4: Vulkan 1.2)
 shaders += [(n, "frag") for n in SMAA_MAINS]
 
 # (name, stage, the name it gets, extra arguments): the shaders built more than once

@@ -37,6 +37,10 @@ void VK_RT_BeginView( void );
 // The shadows' pause of the view is over: the colour is resolved again when a pass ends (vk_post.cpp).
 void VK_ShadowPauseDone( void );
 
+// The light passes being drawn are of the view's opaque surfaces, after the shadows (dlight: the light's index), or
+// not (-1): those whose light had its shadow traced in the pause read it (post_rt_dlights.frag, vk_post.cpp).
+void VK_DlightMaskSelect( int dlight );
+
 // The GPU's time for a stage of the frame, from VK_TimeBegin (name: a string that stays) to VK_TimeEnd with what it
 // returned (-1: not timed), printed with r_vkProfile 2 (vk_frame.cpp).
 int VK_TimeBegin( const char *name );

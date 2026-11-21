@@ -277,7 +277,7 @@ void		VK_AllocateGeometry( vkGeometry_t *geometry, int vertexCount, int indexCou
 // pipelines, from the program's uniforms (vk_gl.cpp)
 typedef struct vkDlightShadow_s {
 	float	toWorld[12];	// 3 rows: from the space of the surface to the world
-	float	shadow[4];		// x: 1 for the rays
+	float	shadow[4];		// x: 1 for the rays; y: the channel + 1 of the light's shadow traced already, zw: the view's corner
 } vkDlightShadow_t;
 
 // this frame's ray tracing structure of the level, for the rays of the dynamic lights (VK_NULL_HANDLE: none)
@@ -308,6 +308,10 @@ double		VK_Now( void );			// milliseconds
 void		VK_Slow( const char *what, double start );
 void		VK_ShutdownTimes( void );
 void		VK_ResolveColor( void );	// ends the pass; vk.colorImage as drawn (vk_frame.cpp)
+void		VK_DrawSetLightMask( VkImageView view );	// the dynamic lights' shadows of the view (vk_draw.cpp)
+// the shadow of the dynamic light the light pass being drawn is for, as the program's constants y, z, w take it (the
+// channel + 1, 0 for none: the pass sends its own rays; where the view starts in the image) (vk_post.cpp)
+void		VK_DlightMaskConstants( float out[3] );
 extern cvar_t	*r_vkProfile;
 extern cvar_t	*r_lowLatency;
 #ifdef VK_KHR_present_wait
