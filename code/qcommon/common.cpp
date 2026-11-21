@@ -200,7 +200,7 @@ void QDECL Com_Printf( const char *fmt, ... ) {
 					FS_ForceFlush(logfile);
 				}
 			}
-			if ( logfile ) {
+			if ( logfile && FS_Initialized() ) {	// (prints after the filesystem shut down, quitting, would loop on its error)
 				FS_Write(line, strlen(line), logfile);
 			}
 		}
