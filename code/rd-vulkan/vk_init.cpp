@@ -1039,6 +1039,7 @@ void VK_Shutdown( void )
 		return;
 	}
 	vkDeviceWaitIdle( vk.device );
+	VK_ShutdownTimes();
 	VK_ShutdownReadback();
 	VK_ShutdownFlares();
 	VK_RT_Shutdown();

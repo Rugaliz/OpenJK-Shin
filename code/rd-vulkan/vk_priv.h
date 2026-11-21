@@ -297,9 +297,11 @@ void		VK_InitPost( void );
 void		VK_BeginFramePost( void );		// the frame slot is free again
 void		VK_ShutdownPost( void );
 
-// profiling (r_vkProfile 1): reports the places where the renderer waits for the GPU, when it takes long
+// profiling (r_vkProfile 1): reports the places where the renderer waits for the GPU, when it takes long; 2 also prints
+// the GPU's time for the stages of a frame every second (vk_frame.cpp)
 double		VK_Now( void );			// milliseconds
 void		VK_Slow( const char *what, double start );
+void		VK_ShutdownTimes( void );
 extern cvar_t	*r_vkProfile;
 extern cvar_t	*r_lowLatency;
 #ifdef VK_KHR_present_wait

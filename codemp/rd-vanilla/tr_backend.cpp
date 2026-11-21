@@ -884,8 +884,18 @@ void RB_RenderDrawSurfList( drawSurf_t *drawSurfs, int numDrawSurfs ) {
 					if ( RB_EffectsFollow( drawSurfs, i, numDrawSurfs ) ) {
 						RB_SoftParticlesBegin();
 					}
+#ifdef RD_VULKAN
+					const int shadowTime = VK_TimeBegin( "shadows" );
+#endif
 					RB_ShadowFinish();
+#ifdef RD_VULKAN
+					VK_TimeEnd( shadowTime );
+					const int dlightTime = VK_TimeBegin( "dlights after shadows" );
+#endif
 					RB_DrawDeferredDlights();
+#ifdef RD_VULKAN
+					VK_TimeEnd( dlightTime );
+#endif
 					didShadowPass = true;
 				}
 			}
@@ -1203,8 +1213,18 @@ void RB_RenderDrawSurfList( drawSurf_t *drawSurfs, int numDrawSurfs ) {
 	if (!didShadowPass)
 	{
 		// darken down any stencil shadows
+#ifdef RD_VULKAN
+		const int shadowTime = VK_TimeBegin( "shadows" );
+#endif
 		RB_ShadowFinish();
+#ifdef RD_VULKAN
+		VK_TimeEnd( shadowTime );
+		const int dlightTime = VK_TimeBegin( "dlights after shadows" );
+#endif
 		RB_DrawDeferredDlights();
+#ifdef RD_VULKAN
+		VK_TimeEnd( dlightTime );
+#endif
 		didShadowPass = true;
 	}
 

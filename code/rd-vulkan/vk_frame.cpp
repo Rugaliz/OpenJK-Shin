@@ -24,6 +24,7 @@ along with this program; if not, see <http://www.gnu.org/licenses/>.
 #include "vk_renderer.h"	// (the single or multiplayer renderer)
 #include "vk_priv.h"
 #include <chrono>
+#include <vector>
 #include <unordered_map>
 
 static void VK_FlaresCollect( void );
@@ -47,6 +48,183 @@ void VK_Slow( const char *what, double start )
 			Com_Printf( "Vulkan: %s took %.1f ms\n", what, took );
 		}
 	}
+}
+
+/*
+=================
+GPU TIMES (r_vkProfile 2)
+
+Timestamps written around the stages of a frame (VK_TimeBegin, VK_TimeEnd), read back when the frame's slot comes
+round again (its fence waited for), and the average time of each stage over a second printed. A stage's time runs
+from when the GPU finished what came before it to when it finished the stage. Best measured with r_swapInterval 0
+and com_maxfps 1000: the frame's time then has no wait for the screen in it.
+=================
+*/
+#define VK_TIMES_MAX		32		// stages a frame (two timestamps each)
+#define VK_TIMES_NAMES		32		// stages told apart in the sums
+
+static struct {
+	bool			failed;							// no timestamps on this queue
+	double			tickMs;							// milliseconds a tick
+	uint64_t		mask;							// the bits of a timestamp that are valid
+	VkQueryPool		pool[VK_FRAMES_IN_FLIGHT];
+	const char		*names[VK_FRAMES_IN_FLIGHT][VK_TIMES_MAX];
+	int				count[VK_FRAMES_IN_FLIGHT];		// stages begun in the frame (-1: none written)
+	int				frameStage;						// the frame's own stage (in the frame being recorded)
+	const char		*sumNames[VK_TIMES_NAMES];
+	double			sums[VK_TIMES_NAMES];
+	int				numSums;
+	int				frames;
+	double			since;
+} times = { false, 0.0, 0, {}, {}, { -1, -1 }, -1 };
+
+// the times of the frame that was recorded in this slot, now that the GPU is done with it, into the sums
+static void VK_TimesCollect( int slot )
+{
+	const int count = times.count[slot];
+	times.count[slot] = -1;
+	if ( count <= 0 || !times.pool[slot] )
+	{
+		return;
+	}
+	uint64_t results[VK_TIMES_MAX * 2][2];	// (the value and whether it is there)
+	if ( vkGetQueryPoolResults( vk.device, times.pool[slot], 0, (uint32_t)( count * 2 ), sizeof( results ), results,
+			2 * sizeof( uint64_t ), VK_QUERY_RESULT_64_BIT | VK_QUERY_RESULT_WITH_AVAILABILITY_BIT ) < 0 )
+	{
+		return;
+	}
+	for ( int i = 0; i < count; i++ )
+	{
+		if ( !results[i * 2][1] || !results[i * 2 + 1][1] )
+		{
+			continue;	// (not ended)
+		}
+		const uint64_t ticks = ( results[i * 2 + 1][0] - results[i * 2][0] ) & times.mask;
+		const char *name = times.names[slot][i];
+		int n;
+		for ( n = 0; n < times.numSums && strcmp( times.sumNames[n], name ); n++ )
+		{
+		}
+		if ( n == times.numSums )
+		{
+			if ( n == VK_TIMES_NAMES )
+			{
+				continue;
+			}
+			times.sumNames[times.numSums++] = name;
+			times.sums[n] = 0.0;
+		}
+		times.sums[n] += ticks * times.tickMs;
+	}
+	times.frames++;
+
+	const double now = VK_Now();
+	if ( !times.since )
+	{
+		times.since = now;
+	}
+	else if ( now - times.since >= 1000.0 )
+	{
+		char line[1024];
+		Com_sprintf( line, sizeof( line ), "GPU ms (%d frames):", times.frames );
+		for ( int n = 0; n < times.numSums; n++ )
+		{
+			Q_strcat( line, sizeof( line ), va( " %s %.2f%s", times.sumNames[n], times.sums[n] / times.frames, n + 1 < times.numSums ? "," : "" ) );
+		}
+		Com_Printf( "%s\n", line );
+		times.numSums = 0;
+		times.frames = 0;
+		times.since = now;
+	}
+}
+
+// the frame's slot is free again: what it timed is read, and the new frame's timestamps begin (vk.cmd outside a pass)
+static void VK_TimesBeginFrame( void )
+{
+	const int slot = vk.frameIndex;
+	VK_TimesCollect( slot );
+	times.frameStage = -1;
+	if ( !r_vkProfile || r_vkProfile->integer < 2 || times.failed )
+	{
+		return;
+	}
+	if ( !times.tickMs )
+	{
+		uint32_t numFamilies = 0;
+		vkGetPhysicalDeviceQueueFamilyProperties( vk.physicalDevice, &numFamilies, NULL );
+		std::vector<VkQueueFamilyProperties> families( numFamilies );
+		vkGetPhysicalDeviceQueueFamilyProperties( vk.physicalDevice, &numFamilies, families.data() );
+		VkPhysicalDeviceProperties properties;
+		vkGetPhysicalDeviceProperties( vk.physicalDevice, &properties );
+		const uint32_t bits = vk.queueFamily < numFamilies ? families[vk.queueFamily].timestampValidBits : 0;
+		if ( !bits || properties.limits.timestampPeriod <= 0.0f )
+		{
+			Com_Printf( "Vulkan: the GPU has no timestamps on this queue: no GPU times\n" );
+			times.failed = true;
+			return;
+		}
+		times.mask = bits >= 64 ? ~0ull : ( 1ull << bits ) - 1;
+		times.tickMs = properties.limits.timestampPeriod * 1e-6;
+	}
+	if ( !times.pool[slot] )
+	{
+		VkQueryPoolCreateInfo create = { VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO };
+		create.queryType = VK_QUERY_TYPE_TIMESTAMP;
+		create.queryCount = VK_TIMES_MAX * 2;
+		if ( vkCreateQueryPool( vk.device, &create, NULL, &times.pool[slot] ) != VK_SUCCESS )
+		{
+			times.pool[slot] = VK_NULL_HANDLE;
+			times.failed = true;
+			return;
+		}
+	}
+	vkCmdResetQueryPool( vk.cmd, times.pool[slot], 0, VK_TIMES_MAX * 2 );
+	times.count[slot] = 0;
+	times.frameStage = VK_TimeBegin( "frame" );
+}
+
+int VK_TimeBegin( const char *name )
+{
+	const int slot = vk.frameIndex;
+	if ( !vk.frameStarted && strcmp( name, "frame" ) )
+	{
+		return -1;
+	}
+	if ( times.count[slot] < 0 || times.count[slot] >= VK_TIMES_MAX || !times.pool[slot] )
+	{
+		return -1;
+	}
+	const int stage = times.count[slot]++;
+	times.names[slot][stage] = name;
+	vkCmdWriteTimestamp( vk.cmd, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, times.pool[slot], (uint32_t)( stage * 2 ) );
+	return stage;
+}
+
+void VK_TimeEnd( int stage )
+{
+	const int slot = vk.frameIndex;
+	if ( stage < 0 || stage >= times.count[slot] || !times.pool[slot] )
+	{
+		return;
+	}
+	vkCmdWriteTimestamp( vk.cmd, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, times.pool[slot], (uint32_t)( stage * 2 + 1 ) );
+}
+
+void VK_ShutdownTimes( void )
+{
+	for ( int i = 0; i < VK_FRAMES_IN_FLIGHT; i++ )
+	{
+		if ( times.pool[i] )
+		{
+			vkDestroyQueryPool( vk.device, times.pool[i], NULL );
+			times.pool[i] = VK_NULL_HANDLE;
+		}
+		times.count[i] = -1;
+	}
+	times.tickMs = 0.0;
+	times.failed = false;
+	times.numSums = times.frames = 0;
+	times.since = 0.0;
 }
 
 void VK_ImageBarrier( VkCommandBuffer cmd, VkImage image, VkImageAspectFlags aspect,
@@ -179,6 +357,7 @@ void VK_EnsureFrame( void )
 	VK_BeginFramePost();
 	vk.waitedForImage = false;
 	VK_BeginCommandBuffer();
+	VK_TimesBeginFrame();
 	// The pass that clears is begun by the first draw (VK_EnsureRenderPass), not here: the ray tracing structure of a
 	// view is built outside a pass first (VK_RT_BeginView), and a pass begun here would have been ended at once,
 	// writing out and loading again every sample of a multisampled view for nothing.
@@ -340,6 +519,7 @@ void VK_PresentFrame( window_t *window )
 		VK_PIPELINE_STAGE_TRANSFER_BIT, 0, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
 		VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT );
 
+	VK_TimeEnd( times.frameStage );
 	VK_CheckResult( vkEndCommandBuffer( vk.cmd ), "vkEndCommandBuffer" );
 
 	VkSubmitInfo submit = { VK_STRUCTURE_TYPE_SUBMIT_INFO };

@@ -51,7 +51,11 @@ internal formats or as BGRA was tried and made no difference.
 Opening the menu in a level, saving, and the dissolve at the end of a loading screen read the whole screen back. With
 the Vulkan renderer that took over 100 ms at 3440x1440 because the buffer was in memory the CPU reads slowly and was made
 anew each time; it is cached memory kept between calls now (about 18 ms). `r_vkProfile 1` prints every place where the
-Vulkan renderer waits for the GPU for more than 2 ms, which is how to look for stutter.
+Vulkan renderer waits for the GPU for more than 2 ms, which is how to look for stutter. `r_vkProfile 2` also prints,
+every second, the GPU's average time for the stages of a frame (timestamps): the whole frame, and the ray traced
+shadows' parts (building the level's and the characters' structures, the pause of the view's pass and its resolve, the
+rays, the blur, darkening the view) and the dynamic lights drawn after the shadows. Measure with `r_swapInterval 0`
+and `com_maxfps 1000`, so that the frame's time has no wait for the screen in it.
 
 ## What this is not
 

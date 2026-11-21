@@ -26,12 +26,14 @@ vkCmdDrawIndexed
 vkCmdEndRenderPass
 vkCmdPipelineBarrier
 vkCmdPushConstants
+vkCmdResetQueryPool
 vkCmdSetDepthBias
 vkCmdSetScissor
 vkCmdSetStencilCompareMask
 vkCmdSetStencilReference
 vkCmdSetStencilWriteMask
 vkCmdSetViewport
+vkCmdWriteTimestamp
 vkCreateBuffer
 vkCreateCommandPool
 vkCreateDescriptorPool
@@ -45,6 +47,7 @@ vkCreateImageView
 vkCreateInstance
 vkCreatePipelineCache
 vkCreatePipelineLayout
+vkCreateQueryPool
 vkCreateRenderPass
 vkCreateRenderPass2
 vkCreateSampler
@@ -64,6 +67,7 @@ vkDestroyInstance
 vkDestroyPipeline
 vkDestroyPipelineCache
 vkDestroyPipelineLayout
+vkDestroyQueryPool
 vkDestroyRenderPass
 vkDestroySampler
 vkDestroySemaphore
@@ -94,6 +98,7 @@ vkGetPhysicalDeviceSurfaceFormatsKHR
 vkGetPhysicalDeviceSurfacePresentModesKHR
 vkGetPhysicalDeviceSurfaceSupportKHR
 vkGetPipelineCacheData
+vkGetQueryPoolResults
 vkGetSwapchainImagesKHR
 vkInvalidateMappedMemoryRanges
 vkMapMemory

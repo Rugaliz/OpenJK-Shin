@@ -1306,8 +1306,10 @@ void VK_RT_BeginView( void )
 		return;
 	}
 	VK_EnsureFrame();
+	const int time = VK_TimeBegin( "rt level" );
 	VK_EndRenderPass();
 	VK_DrawSetScene( VK_RT_Scene() );
+	VK_TimeEnd( time );
 }
 
 void RB_RayTracedShadowsApply( const shadowMapCaster_t *casters, int numCasters, const float *xyz, int numPoints,
@@ -1358,9 +1360,13 @@ void RB_RayTracedShadowsApply( const shadowMapCaster_t *casters, int numCasters,
 		data[19] = c->reach;
 	}
 
+	int time = VK_TimeBegin( "rt resolve" );
 	VK_EndRenderPass();	// (resolves the view into the single sample colour and depth)
 	VK_FlushUploads( false );
+	VK_TimeEnd( time );
+	time = VK_TimeBegin( "rt characters" );
 	const VkAccelerationStructureKHR scene = VK_RT_Characters( xyz, numPoints, indexes, numTriangles );
+	VK_TimeEnd( time );
 	if ( !scene )
 	{
 		return;
@@ -1393,7 +1399,9 @@ void RB_RayTracedShadowsApply( const shadowMapCaster_t *casters, int numCasters,
 	const uint32_t count = (uint32_t)numCasters;
 	memcpy( push + 24, &address, sizeof( address ) );
 	memcpy( push + 26, &count, sizeof( count ) );
+	time = VK_TimeBegin( "rt trace" );
 	RunPass( PASS_RT_SHADOW, &post.rtShadow, false, inputs, push, 28, NULL, scene );
+	VK_TimeEnd( time );
 
 	// the few rays a pixel has, blurred along the surfaces (the blur of the ambient occlusion)
 	float blur[16] = {
@@ -1401,12 +1409,14 @@ void RB_RayTracedShadowsApply( const shadowMapCaster_t *casters, int numCasters,
 		proj[10], proj[14], (float)width, (float)height,
 		1.0f, 0.0f, 0.0f, 0.0f,
 		(float)width / vk.width, (float)height / vk.height, (float)x / vk.width, (float)( vk.height - ( y + height ) ) / vk.height };
+	time = VK_TimeBegin( "rt blur" );
 	inputs[1] = Input( &post.rtShadow );
 	RunPass( PASS_SSAO_BLUR, &post.aoB, false, inputs, blur );
 	blur[8] = 0.0f;
 	blur[9] = 1.0f;
 	inputs[1] = Input( &post.aoB );
 	RunPass( PASS_SSAO_BLUR, &post.shadow, false, inputs, blur );
+	VK_TimeEnd( time );
 
 	Barrier( vk.depthImage, depthAspects, VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL,
 		VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, VK_ACCESS_SHADER_READ_BIT, VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT,
@@ -1414,7 +1424,9 @@ void RB_RayTracedShadowsApply( const shadowMapCaster_t *casters, int numCasters,
 
 	VK_SetExternalTexture( POST_SHADOW_ID, post.shadow.image, post.shadow.view, width, height );
 	const GLboolean scissored = qglIsEnabled( GL_SCISSOR_TEST );
+	time = VK_TimeBegin( "rt apply" );	// (with the view's pass begun again: its samples loaded)
 	DrawBack( x, y, width, height, POST_SHADOW_ID, GLS_DEPTHTEST_DISABLE | GLS_SRCBLEND_ZERO | GLS_DSTBLEND_SRC_COLOR, stencilSkip );
+	VK_TimeEnd( time );
 	if ( scissored )
 	{
 		qglEnable( GL_SCISSOR_TEST );
