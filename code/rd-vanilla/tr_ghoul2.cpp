@@ -2297,7 +2297,7 @@ void RenderSurfaces(CRenderSurface &RS)
 		// stencil shadows can't do personal models unless I polyhedron clip
 		//using z-fail now so can do personal models -rww
 		if ( /*!RS.personalModel
-			&& */R_MODEL_SHADOWS( r_shadows->integer )
+			&& */R_MODEL_SHADOWS( R_ShadowSetting() )
 //			&& RS.fogNum == 0
 			&& (RS.renderfx & RF_SHADOW_PLANE )
 			&& !(RS.renderfx & ( RF_NOSHADOW | RF_DEPTHHACK ) )
@@ -2318,7 +2318,7 @@ void RenderSurfaces(CRenderSurface &RS)
 		}
 
 		// projection shadows work fine with personal models
-		if ( r_shadows->integer == 3
+		if ( R_ShadowSetting() == 3
 //			&& RS.fogNum == 0
 			&& (RS.renderfx & RF_SHADOW_PLANE )
 			&& !(RS.renderfx & ( RF_NOSHADOW ) )
@@ -2604,7 +2604,7 @@ void R_AddGhoulSurfaces( trRefEntity_t *ent ) {
 	modelList[31]=548;
 
 	// set up lighting now that we know we aren't culled
-	if ( !personalModel || r_shadows->integer > 1 ) {
+	if ( !personalModel || R_ShadowSetting() > 1 ) {
 		R_SetupEntityLighting( &tr.refdef, ent );
 	}
 

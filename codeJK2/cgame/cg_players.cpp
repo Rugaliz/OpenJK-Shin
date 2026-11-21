@@ -2881,7 +2881,7 @@ static qboolean _PlayerShadow( const vec3_t origin, const float orientation, flo
 
 	*shadowPlane = trace.endpos[2] + 1;
 
-	if ( cg_shadows.integer != 1 ) {	// no mark for stencil or projection shadows
+	if ( CG_SHADOWS() != 1 ) {	// no mark for stencil or projection shadows
 		return qtrue;
 	}
 
@@ -4853,7 +4853,7 @@ void CG_Player( centity_t *cent ) {
 		// add the shadow
 		shadow = CG_PlayerShadow( cent, &shadowPlane );
 
-		if ( (CG_MODEL_SHADOWS() || cg_shadows.integer == 3) && shadow )
+		if ( (CG_MODEL_SHADOWS() || CG_SHADOWS() == 3) && shadow )
 		{
 			ent.renderfx |= RF_SHADOW_PLANE;
 		}
@@ -5002,7 +5002,7 @@ Ghoul2 Insert Start
 			ent.renderfx = RF_THIRD_PERSON;			// only draw in mirrors
 		}
 
-		if ( (CG_MODEL_SHADOWS() || cg_shadows.integer == 3) && shadow )
+		if ( (CG_MODEL_SHADOWS() || CG_SHADOWS() == 3) && shadow )
 		{
 			ent.renderfx |= RF_SHADOW_PLANE;
 		}
@@ -5634,7 +5634,7 @@ Ghoul2 Insert End
 		}
 	}
 
-	if ( (CG_MODEL_SHADOWS() || cg_shadows.integer == 3) && shadow )
+	if ( (CG_MODEL_SHADOWS() || CG_SHADOWS() == 3) && shadow )
 	{
 		renderfx |= RF_SHADOW_PLANE;
 	}

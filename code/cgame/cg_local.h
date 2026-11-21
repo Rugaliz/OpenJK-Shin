@@ -572,7 +572,14 @@ extern	vmCvar_t		cg_bobpitch;
 extern	vmCvar_t		cg_bobroll;
 extern	vmCvar_t		cg_shadows;
 // the shadows the renderer makes from the characters' own triangles: stencil volumes (2), shadow maps (4), ray traced (5)
-#define CG_MODEL_SHADOWS()	( cg_shadows.integer == 2 || cg_shadows.integer == 4 || cg_shadows.integer == 5 )
+extern	vmCvar_t		cg_rayTracing;
+extern	vmCvar_t		cg_rtAvail;
+// the shadow setting as drawn: with ray tracing asked for where the renderer has it (r_rayTracing, r_rtAvail) every
+// setting but 0 is the ray traced shadow (4), so neither the simple nor the planar one is drawn under it (the renderer
+// chooses the same way, R_ShadowSetting)
+#define CG_RT_SHADOWS()		( cg_shadows.integer && cg_rayTracing.integer > 0 && cg_rtAvail.integer )
+#define CG_SHADOWS()		( cg_shadows.integer == 1 || cg_shadows.integer == 3 ? ( CG_RT_SHADOWS() ? 4 : cg_shadows.integer ) : cg_shadows.integer )
+#define CG_MODEL_SHADOWS()	( CG_SHADOWS() == 2 || CG_SHADOWS() == 4 || CG_SHADOWS() == 5 )
 extern	vmCvar_t		cg_renderToTextureFX;
 extern	vmCvar_t		cg_shadowCullDistance;
 extern	vmCvar_t		cg_paused;

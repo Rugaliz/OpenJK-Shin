@@ -90,8 +90,9 @@ the CPU), against 1.2 ms for the stencil shadows.
 Setup > More Video > Ray Tracing: Off, Medium (`r_rayTracing 1`) or High (`r_rayTracing 2`), in all four games with the
 Vulkan renderer on a graphics card with ray tracing (`r_rtAvail` 1, see
 [the Vulkan renderer](vulkan-renderer.md#ray-tracing-for-shadows-in-progress)). It is a setting of its own, apart from
-Shadows: with it on, the shadows of the characters are ray traced whenever Shadows is Volumetric or Soft (with None or
-Simple there are none to trace), and the dynamic lights get shadows whatever Shadows is. (It used to be a choice of the
+Shadows: with it on, the shadows of the characters are ray traced whenever Shadows is not None, Simple included (the
+round patch under the feet and the flattened copy of `cg_shadows 3` are then not drawn: the ray traced shadow is the
+only one, in cutscenes too), and the dynamic lights get shadows whatever Shadows is. (It used to be a choice of the
 Shadows row, `cg_shadows 5`; a settings file that has it is turned into Soft with Ray Tracing at Medium.)
 
 The characters are found as for the shadow maps (the floor under them, how dark, the area their shadow can fall in),
@@ -111,10 +112,12 @@ ambient occlusion, which stops at edges in depth):
 lighting of every surface was worked out from them when the level was made: it stays as it is, with the shadows the
 walls and pillars cast. The shadows of the characters, which move, are what is drawn live. Where the level still has
 its lamps (every Jedi Outcast level, 300 to 1,400 of them; only 3 of the 34 Jedi Academy levels, which were compiled
-without them), a character's shadow is cast from each of the up to four lamps that light it most and that it can see
-(the brightest at the character as the map compiler worked it out, colour and spotlight cones included): a soft shadow
-away from each, as dark as that lamp's share of the light. Standing between two lamps casts two faint shadows; walking
-past a lamp turns its shadow around the character. What a character can see is found with the game's own collision
+without them), a character's shadow is cast from the lamp that lights it most and that it can see (the brightest at
+the character as the map compiler worked it out, colour and spotlight cones included), and from a second one only
+where that one gives close to as much light (a lamp nearby): it fades in from 30% of the brightest's light and is whole
+from 50%, so it does not pop as the character walks, and the two share the darkness by their light. Up to four lamps
+still light the character (`r_lampLighting`); only the two cast shadows, as games with ray traced shadows mostly do, so
+there is not a fan of faint shadows under several lamps. Walking past a lamp turns its shadow around the character. What a character can see is found with the game's own collision
 traces, and kept for the 16 units cube it stands in, so one that stands still costs nothing. Where there are no lamps,
 the shadow comes from the one direction of the level's light grid (the strongest light at the character, as worked out
 when the level was made), fainter and softer than a lamp's as it is a guess. `r_rtLamps 0` uses the grid's direction

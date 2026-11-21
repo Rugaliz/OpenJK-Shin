@@ -32,7 +32,7 @@ along with this program; if not, see <http://www.gnu.org/licenses/>.
 #define SHADOWMAP_TILES			4		// tiles on a side of the atlas
 #define SHADOWMAP_ATLAS			( SHADOWMAP_TILE * SHADOWMAP_TILES )
 #define SHADOWMAP_MAX_CASTERS	( SHADOWMAP_TILES * SHADOWMAP_TILES )
-#define SHADOWMAP_MAX_RT		( SHADOWMAP_MAX_CASTERS * 6 )	// ray traced: entries for all of them (up to 4 lamps, a contact shadow each)
+#define SHADOWMAP_MAX_RT		( SHADOWMAP_MAX_CASTERS * 3 )	// ray traced: entries for all of them (up to 2 lamps, a contact shadow each)
 
 // One caster. Each row maps a position in the view's eye space (x, y, z, 1) to: s and t in the atlas, the height
 // towards the light normalized to the caster's own range (0 the lowest point of the caster, 1 the highest; the tile
@@ -81,7 +81,12 @@ qboolean	R_ShadowMaps_Available( void );
 // stencil has the bit stencilSkip set (the characters) are left alone when stencilSkip is not 0.
 void		RB_ShadowMapsApply( const shadowMapCaster_t *casters, int numCasters, const byte *atlas, int stencilSkip );
 
-// Ray traced (r_rayTracing, Setup > More Video > Ray Tracing, makes the shadows of cg_shadows 2 and 4 ray traced): the
+// The characters' shadows as drawn (cg_shadows): with ray tracing asked for where the renderer has it (r_rayTracing,
+// r_rtAvail) every setting but 0 is the ray traced shadow (4, the shadow maps where the rays fail), so the simple and
+// the planar ones are not drawn under it; the cgames choose the same way (CG_SHADOWS)
+int			R_ShadowSetting( void );
+
+// Ray traced (r_rayTracing, Setup > More Video > Ray Tracing, makes the shadows of every cg_shadows but 0 ray traced): the
 // renderer can (Vulkan with ray tracing, r_rtAvail), what is asked of it (0 off, 1 medium, 2 high), and darkening the
 // 3D view by the entries (several for a caster, see rtType) with rays against the triangles of all casters (xyz: 3
 // floats a point, world space; indexes: 3 a triangle)

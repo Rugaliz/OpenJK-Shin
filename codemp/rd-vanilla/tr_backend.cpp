@@ -488,7 +488,7 @@ void RB_BeginDrawingView (void) {
 	GL_State( GLS_DEFAULT );
 
 	// clear relevant buffers
-	if ( r_measureOverdraw->integer || R_MODEL_SHADOWS( r_shadows->integer ) || tr_stencilled )
+	if ( r_measureOverdraw->integer || R_MODEL_SHADOWS( R_ShadowSetting() ) || tr_stencilled )
 	{
 		clearBits |= GL_STENCIL_BUFFER_BIT;
 		tr_stencilled = false;

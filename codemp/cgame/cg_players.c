@@ -4679,7 +4679,7 @@ static qboolean CG_PlayerShadow( centity_t *cent, float *shadowPlane ) {
 		return qfalse; //this entity is mind-tricking the current client, so don't render it
 	}
 
-	if ( cg_shadows.integer == 1 )
+	if ( CG_SHADOWS() == 1 )
 	{//dropshadow
 		if (cent->currentState.m_iVehicleNum &&
 			cent->currentState.NPC_class != CLASS_VEHICLE )
@@ -4724,7 +4724,7 @@ static qboolean CG_PlayerShadow( centity_t *cent, float *shadowPlane ) {
 		*shadowPlane = trace.endpos[2] + 1;
 	}
 
-	if ( cg_shadows.integer != 1 ) {	// no mark for stencil or projection shadows
+	if ( CG_SHADOWS() != 1 ) {	// no mark for stencil or projection shadows
 		return qtrue;
 	}
 
@@ -9212,7 +9212,7 @@ void CG_Player( centity_t *cent ) {
 	// add a water splash if partially in and out of water
 	CG_PlayerSplash( cent );
 
-	if ( (cg_shadows.integer == 3 || CG_MODEL_SHADOWS()) && shadow ) {
+	if ( (CG_SHADOWS() == 3 || CG_MODEL_SHADOWS()) && shadow ) {
 		renderfx |= RF_SHADOW_PLANE;
 	}
 	renderfx |= RF_LIGHTING_ORIGIN;			// use the same origin for all

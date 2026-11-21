@@ -135,11 +135,28 @@ static void RB_ShadowClear( void )
 	shSurfs.clear();
 }
 
+int R_ShadowSetting( void )
+{
+	static int frame = -1;
+	static bool rayTraced;
+	const int shadows = r_shadows->integer;
+
+	if ( !shadows || R_MODEL_SHADOWS( shadows ) ) {
+		return shadows;
+	}
+	if ( frame != tr.frameCount ) {	// (asked for every model surface: the cvars looked up once a frame)
+		frame = tr.frameCount;
+		rayTraced = ri.Cvar_VariableIntegerValue( "r_rayTracing" ) > 0 && ri.Cvar_VariableIntegerValue( "r_rtAvail" );
+	}
+	return rayTraced ? 4 : shadows;
+}
+
 // 2 = stencil volumes, 4 = shadow maps (cg_shadows 4, or 2 with r_shadowMaps 1; volumes where the renderer can't
-// draw maps), 5 = ray traced (r_rayTracing with 2 or 4; maps, then volumes, where the renderer can't), 0 = none
+// draw maps), 5 = ray traced (r_rayTracing with any cg_shadows but 0, R_ShadowSetting; maps, then volumes, where the
+// renderer can't), 0 = none
 static int RB_ShadowMode( void )
 {
-	const int shadows = r_shadows->integer;
+	const int shadows = R_ShadowSetting();
 
 	if ( glConfig.stencilBits < 4 || !R_MODEL_SHADOWS( shadows ) ) {
 		return 0;
@@ -766,6 +783,9 @@ typedef struct {
 #define SHADOW_CONTACT_REACH	32.0f
 #define SHADOW_CONTACT_SHARE	0.5f	// of the light from no one direction, what the contact shadow takes where all its rays are blocked
 #define SHADOW_GRID_GUESS		0.6f	// the grid direction's darkness, where there are no lamps
+#define SHADOW_RT_LAMPS			2		// the lamps that cast a character's ray traced shadows (the brightest, and a second)
+#define SHADOW_SECOND_FROM		0.3f	// the second lamp's shadow starts where it gives this much of the brightest's light
+#define SHADOW_SECOND_FULL		0.5f	// and is whole from this much
 #define SHADOW_RT_BELOW			128.0f	// how far below its floor a lamp's shadow is looked for
 
 static std::vector<shadowLamp_t>						shLamps;
@@ -1029,12 +1049,25 @@ static void RB_ShadowRtEntries( const vec3_t mins, const vec3_t maxs, float floo
 	}
 	// (a view of the level only: the lamps are of the last level loaded, the traces need its collision)
 	if ( lampsCvar->integer && !shLamps.empty() && tr.world && !( backEnd.refdef.rdflags & RDF_NOWORLDMODEL ) ) {
+		// the brightest lamp's shadow, and the next one's where it gives close to as much light (a lamp nearby):
+		// fading in with its share, so it does not pop as the character walks (the lamps light the character all
+		// the same, r_lampLighting); the two share the darkness
 		const lampChoice_t *choice = R_LampsAt( mid );
-		float total = 0.0f;
-		for ( int i = 0; i < choice->count; i++ ) {
-			total += choice->weights[i];
+		float share[SHADOW_RT_LAMPS] = { 1.0f, 0.0f };
+		const int count = Q_min( choice->count, SHADOW_RT_LAMPS );
+		if ( count > 1 ) {
+			const float x = Com_Clamp( 0.0f, 1.0f, ( choice->weights[1] / choice->weights[0] - SHADOW_SECOND_FROM )
+				/ ( SHADOW_SECOND_FULL - SHADOW_SECOND_FROM ) );
+			share[1] = x * x * ( 3.0f - 2.0f * x );
 		}
-		for ( int i = 0; i < choice->count && shRtEntries.size() < SHADOWMAP_MAX_RT; i++ ) {
+		float total = 0.0f;
+		for ( int i = 0; i < count; i++ ) {
+			total += share[i] * choice->weights[i];
+		}
+		for ( int i = 0; i < count && shRtEntries.size() < SHADOWMAP_MAX_RT; i++ ) {
+			if ( share[i] <= 0.0f ) {
+				continue;
+			}
 			const shadowLamp_t *lamp = &shLamps[choice->lamps[i]];
 			vec3_t toLamp;
 			VectorSubtract( lamp->origin, mid, toLamp );
@@ -1045,7 +1078,7 @@ static void RB_ShadowRtEntries( const vec3_t mins, const vec3_t maxs, float floo
 			RB_ShadowRtArea( &e, mins, maxs, toLamp, Com_Clamp( 1.0f, 4.0f, toFloor / Q_max( dist, 1.0f ) ), pad );
 			VectorCopy( lamp->origin, e.light );
 			e.light[3] = lamp->radius;
-			e.darkness = darkness * choice->weights[i] / total;
+			e.darkness = darkness * share[i] * choice->weights[i] / total;
 			// (where the ground is further from the lamp than the floor under the character, the shadow fades:
 			// post_rt_shadow.frag)
 			const vec3_t underfoot = { mid[0], mid[1], floorZ + 24.0f };

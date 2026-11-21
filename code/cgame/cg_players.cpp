@@ -3459,8 +3459,8 @@ static qboolean _PlayerShadow( const vec3_t origin, const float orientation, flo
 	*shadowPlane = trace.endpos[2] + 1;
 
 	// no mark for stencil or projection shadows
-	if ( cg_shadows.integer == 1
-		|| (in_camera && CG_MODEL_SHADOWS()) )//don't want stencil shadows during a cinematic
+	if ( CG_SHADOWS() == 1
+		|| (in_camera && CG_MODEL_SHADOWS() && !CG_RT_SHADOWS()) )//don't want stencil shadows during a cinematic (the ray traced ones are fine)
 	{
 		// fade the shadow out with height
 		alpha = 1.0 - trace.fraction;
@@ -6944,7 +6944,7 @@ Ghoul2 Insert Start
 			ent.renderfx |= RF_SHADOW_ONLY;
 		}
 
-		if ( ((CG_MODEL_SHADOWS() && !in_camera) || cg_shadows.integer == 3) && shadow )
+		if ( ((CG_MODEL_SHADOWS() && (!in_camera || CG_RT_SHADOWS())) || CG_SHADOWS() == 3) && shadow )
 		{
 			ent.renderfx |= RF_SHADOW_PLANE;
 		}
@@ -8031,7 +8031,7 @@ Ghoul2 Insert End
 		}
 	}
 
-	if ( (CG_MODEL_SHADOWS() || cg_shadows.integer == 3) && shadow )
+	if ( (CG_MODEL_SHADOWS() || CG_SHADOWS() == 3) && shadow )
 	{
 		renderfx |= RF_SHADOW_PLANE;
 	}
