@@ -778,7 +778,7 @@ typedef struct {
 } shadowLamp_t;
 
 #define SHADOW_LAMPS_MAX		LAMPS_AT_MAX	// for a caster
-#define SHADOW_LAMP_TRACES		12		// at most this many tried for one, the brightest first
+#define SHADOW_LAMP_TRACES		12		// at most this many tried for one, the brightest first (three traces each)
 #define SHADOW_LAMP_RADIUS		12.0f	// when the entity does not say (_deviance)
 #define SHADOW_CONTACT_REACH	32.0f
 #define SHADOW_CONTACT_SHARE	0.5f	// of the light from no one direction, what the contact shadow takes where all its rays are blocked
@@ -787,10 +787,29 @@ typedef struct {
 #define SHADOW_SECOND_FROM		0.3f	// the second lamp's shadow starts where it gives this much of the brightest's light
 #define SHADOW_SECOND_FULL		0.5f	// and is whole from this much
 #define SHADOW_RT_BELOW			128.0f	// how far below its floor a lamp's shadow is looked for
+#define SHADOW_LAMP_SEEN_SPREAD	20.0f	// a lamp is looked for from the point, and this far above and below it
+
+// A character's shadows from frame to frame, found again by where it is (the renderer is not told which character is
+// which): each fades to what it should be now, so a lamp coming out from behind a pillar, or the second lamp changing,
+// turns the shadow over a quarter of a second instead of at once
+#define SHADOW_FADE_SLOTS		4		// the shadows a character can be fading between
+#define SHADOW_FADE_GRID		-2		// a slot of the grid's direction (where there are no lamps); -1 a free slot
+#define SHADOW_FADE_TIME		0.08f	// seconds in which what is left of a change falls to a third (gone in a quarter of a second)
+#define SHADOW_FADE_MATCH		64.0f	// how far a character can have gone since the last frame and still be the same one
+
+typedef struct {
+	vec3_t	mid;
+	int		time;							// backEnd.refdef.time when it was last faded
+	int		pass;							// the last view it was found in (shFadePass)
+	int		ids[SHADOW_FADE_SLOTS];			// the lamp of each slot, SHADOW_FADE_GRID or -1
+	float	darkness[SHADOW_FADE_SLOTS];
+} shadowFade_t;
 
 static std::vector<shadowLamp_t>						shLamps;
 static std::unordered_map<long long, lampChoice_t>		shLampChoices;
 static std::vector<shadowMapCaster_t>					shRtEntries;
+static std::vector<shadowFade_t>						shFades;
+static int												shFadePass;
 
 static float RB_EntityFloat( const std::vector<std::pair<std::string, std::string> > &ent, const char *key, float def )
 {
@@ -821,6 +840,7 @@ void R_ShadowLampsLoad( const char *text, int length )
 
 	shLamps.clear();
 	shLampChoices.clear();
+	shFades.clear();
 
 	// { "key" "value" ... } ...
 	for ( int i = 0; i < length && text[i]; i++ ) {
@@ -945,6 +965,27 @@ static float RB_LampAt( const shadowLamp_t *lamp, const vec3_t point )
 	return add > 0.0f ? add * scale * lamp->luminance : 0.0f;
 }
 
+// How much of a lamp a point sees: traced from the point and from SHADOW_LAMP_SEEN_SPREAD above and below it (about
+// the head, the middle and the feet of a character standing there), so a lamp coming out from behind an edge is seen a
+// third at a time; a start inside the level (the feet in the floor) has no say
+static float RB_LampSeen( const shadowLamp_t *lamp, const vec3_t point )
+{
+	int seen = 0, tried = 0;
+	for ( int i = -1; i <= 1; i++ ) {
+		const vec3_t from = { point[0], point[1], point[2] + i * SHADOW_LAMP_SEEN_SPREAD };
+		trace_t tr;
+		R_LampTrace( &tr, from, lamp->origin );
+		if ( tr.startsolid ) {
+			continue;
+		}
+		tried++;
+		if ( tr.fraction >= 1.0f || Distance( tr.endpos, lamp->origin ) <= 24.0f ) {
+			seen++;	// (a lamp often sits in its fixture: what stops near it does not hide it)
+		}
+	}
+	return tried ? (float)seen / tried : 0.0f;
+}
+
 const lampChoice_t *R_LampsAt( const vec3_t point )
 {
 	const long long key = ( (long long)( (int)floorf( point[0] / 16.0f ) & 0xFFFFF ) << 40 ) |
@@ -972,20 +1013,36 @@ const lampChoice_t *R_LampsAt( const vec3_t point )
 		best[k] = std::make_pair( add, (int)i );
 	}
 
-	// those it can see, brightest first; one much fainter than the brightest of them is left out
+	// those it can see, the most light first, as much of it as they are seen (RB_LampSeen); one much fainter than the
+	// brightest of them is left out
 	lampChoice_t choice = {};
-	for ( int b = 0; b < numBest && choice.count < SHADOW_LAMPS_MAX; b++ ) {
-		const shadowLamp_t *lamp = &shLamps[best[b].second];
+	for ( int b = 0; b < numBest; b++ ) {
 		if ( choice.count && best[b].first < 0.05f * choice.weights[0] ) {
 			break;
 		}
-		trace_t tr;
-		R_LampTrace( &tr, point, lamp->origin );
-		if ( tr.fraction < 1.0f && Distance( tr.endpos, lamp->origin ) > 24.0f ) {
-			continue;	// (a lamp often sits in its fixture: what stops near it does not hide it)
+		if ( choice.count == SHADOW_LAMPS_MAX && best[b].first <= choice.weights[SHADOW_LAMPS_MAX - 1] ) {
+			break;	// (seen or not, it and those after it give less than these)
 		}
-		choice.lamps[choice.count] = best[b].second;
-		choice.weights[choice.count++] = best[b].first;
+		const float weight = best[b].first * RB_LampSeen( &shLamps[best[b].second], point );
+		int k;
+		if ( weight <= 0.0f ) {
+			continue;
+		} else if ( choice.count < SHADOW_LAMPS_MAX ) {
+			k = choice.count++;
+		} else if ( weight > choice.weights[SHADOW_LAMPS_MAX - 1] ) {
+			k = SHADOW_LAMPS_MAX - 1;
+		} else {
+			continue;
+		}
+		for ( ; k > 0 && choice.weights[k - 1] < weight; k-- ) {
+			choice.lamps[k] = choice.lamps[k - 1];
+			choice.weights[k] = choice.weights[k - 1];
+		}
+		choice.lamps[k] = best[b].second;
+		choice.weights[k] = weight;
+	}
+	while ( choice.count > 1 && choice.weights[choice.count - 1] < 0.05f * choice.weights[0] ) {
+		choice.count--;
 	}
 	return &( shLampChoices[key] = choice );
 }
@@ -1026,6 +1083,78 @@ static void RB_ShadowRtArea( shadowMapCaster_t *e, const vec3_t mins, const vec3
 	e->area[2] = e->area[3] = 1.0f;
 }
 
+// The faded shadows of a caster in the middle mid (the character found in the last frame nearest to it, or a new one),
+// towards what they should be now (ids and darkness of numTargets); its slots hold what to draw
+static const shadowFade_t *RB_ShadowFade( const vec3_t mid, const int *ids, const float *darkness, int numTargets )
+{
+	shadowFade_t *fade = NULL;
+	float bestDist = SHADOW_FADE_MATCH;
+	for ( size_t f = 0; f < shFades.size(); f++ ) {
+		const float dist = Distance( shFades[f].mid, mid );
+		if ( shFades[f].pass != shFadePass && dist < bestDist ) {
+			fade = &shFades[f];
+			bestDist = dist;
+		}
+	}
+
+	const int time = backEnd.refdef.time;
+	float keep = 0.0f;	// of the change since its last frame, what is not done yet
+	if ( fade ) {
+		keep = expf( -Com_Clamp( 0.0f, 1.0f, ( time - fade->time ) * 0.001f ) / SHADOW_FADE_TIME );
+	} else {
+		// (a character that has just come into view casts its shadows at once)
+		shFades.push_back( shadowFade_t() );
+		fade = &shFades.back();
+		for ( int i = 0; i < SHADOW_FADE_SLOTS; i++ ) {
+			fade->ids[i] = -1;
+			fade->darkness[i] = 0.0f;
+		}
+	}
+	VectorCopy( mid, fade->mid );
+	fade->time = time;
+	fade->pass = shFadePass;
+
+	// a slot for every shadow it should have: its own, a free one, or the faintest of those it is fading out
+	bool target[SHADOW_FADE_SLOTS] = {};
+	float want[SHADOW_FADE_SLOTS] = {};
+	for ( int t = 0; t < numTargets; t++ ) {
+		int slot = -1;
+		for ( int i = 0; i < SHADOW_FADE_SLOTS && slot < 0; i++ ) {
+			if ( fade->ids[i] == ids[t] ) {
+				slot = i;
+			}
+		}
+		for ( int i = 0; i < SHADOW_FADE_SLOTS && slot < 0; i++ ) {
+			if ( fade->ids[i] == -1 ) {
+				slot = i;
+			}
+		}
+		if ( slot < 0 ) {
+			for ( int i = 0; i < SHADOW_FADE_SLOTS; i++ ) {
+				if ( !target[i] && ( slot < 0 || fade->darkness[i] < fade->darkness[slot] ) ) {
+					slot = i;
+				}
+			}
+		}
+		if ( fade->ids[slot] != ids[t] ) {
+			fade->ids[slot] = ids[t];
+			fade->darkness[slot] = 0.0f;
+		}
+		target[slot] = true;
+		want[slot] = darkness[t];
+	}
+	for ( int i = 0; i < SHADOW_FADE_SLOTS; i++ ) {
+		if ( fade->ids[i] == -1 ) {
+			continue;
+		}
+		fade->darkness[i] = want[i] + ( fade->darkness[i] - want[i] ) * keep;
+		if ( !target[i] && fade->darkness[i] < 0.005f ) {
+			fade->ids[i] = -1;	// (faded out)
+		}
+	}
+	return fade;
+}
+
 // The ray traced entries of a caster (its box, the floor under it, the grid's direction L and its spread, darkness
 // the grid's darkness, strength the share of the grid's light that has a direction)
 static void RB_ShadowRtEntries( const vec3_t mins, const vec3_t maxs, float floorZ, const vec3_t L, float spread, float darkness, float strength )
@@ -1037,7 +1166,6 @@ static void RB_ShadowRtEntries( const vec3_t mins, const vec3_t maxs, float floo
 	e.floorZ = floorZ;
 	const float pad = 4.0f + 24.0f * r_shadowSoftness->value;
 
-	int numLamps = 0;
 	static cvar_t *lampsCvar = NULL;
 	if ( !lampsCvar ) {
 		// 0: the grid's direction, as without the lamps
@@ -1047,53 +1175,79 @@ static void RB_ShadowRtEntries( const vec3_t mins, const vec3_t maxs, float floo
 		lampsCvar = ri.Cvar_Get( "r_rtLamps", "1", CVAR_ARCHIVE_ND, "Characters' ray traced shadows cast from the level's lamps" );
 #endif
 	}
+
+	// what its shadows should be now: from the lamps, or from the grid's direction where there are none
+	int ids[SHADOW_FADE_SLOTS];
+	float dark[SHADOW_FADE_SLOTS];
+	int count = 0;
 	// (a view of the level only: the lamps are of the last level loaded, the traces need its collision)
-	if ( lampsCvar->integer && !shLamps.empty() && tr.world && !( backEnd.refdef.rdflags & RDF_NOWORLDMODEL ) ) {
+	const bool level = tr.world && !( backEnd.refdef.rdflags & RDF_NOWORLDMODEL );
+	if ( lampsCvar->integer && !shLamps.empty() && level ) {
 		// the brightest lamp's shadow, and the next one's where it gives close to as much light (a lamp nearby):
-		// fading in with its share, so it does not pop as the character walks (the lamps light the character all
-		// the same, r_lampLighting); the two share the darkness
+		// fading in with its share (the lamps light the character all the same, r_lampLighting); the two share the
+		// darkness
 		const lampChoice_t *choice = R_LampsAt( mid );
 		float share[SHADOW_RT_LAMPS] = { 1.0f, 0.0f };
-		const int count = Q_min( choice->count, SHADOW_RT_LAMPS );
-		if ( count > 1 ) {
+		const int lamps = Q_min( choice->count, SHADOW_RT_LAMPS );
+		if ( lamps > 1 ) {
 			const float x = Com_Clamp( 0.0f, 1.0f, ( choice->weights[1] / choice->weights[0] - SHADOW_SECOND_FROM )
 				/ ( SHADOW_SECOND_FULL - SHADOW_SECOND_FROM ) );
 			share[1] = x * x * ( 3.0f - 2.0f * x );
 		}
 		float total = 0.0f;
-		for ( int i = 0; i < count; i++ ) {
+		for ( int i = 0; i < lamps; i++ ) {
 			total += share[i] * choice->weights[i];
 		}
-		for ( int i = 0; i < count && shRtEntries.size() < SHADOWMAP_MAX_RT; i++ ) {
-			if ( share[i] <= 0.0f ) {
-				continue;
+		for ( int i = 0; i < lamps; i++ ) {
+			if ( share[i] > 0.0f ) {
+				ids[count] = choice->lamps[i];
+				dark[count++] = darkness * share[i] * choice->weights[i] / total;
 			}
-			const shadowLamp_t *lamp = &shLamps[choice->lamps[i]];
-			vec3_t toLamp;
-			VectorSubtract( lamp->origin, mid, toLamp );
-			const float dist = VectorNormalize( toLamp );
-			// the shadow is the caster's seen from the lamp, larger the further the ground is behind it than the caster
-			// (down to SHADOW_RT_BELOW under its floor: down a step or off a ledge, post_rt_shadow.frag)
-			const float toFloor = ( lamp->origin[2] - ( floorZ - SHADOW_RT_BELOW ) ) / Q_max( toLamp[2], 0.1f );
-			RB_ShadowRtArea( &e, mins, maxs, toLamp, Com_Clamp( 1.0f, 4.0f, toFloor / Q_max( dist, 1.0f ) ), pad );
-			VectorCopy( lamp->origin, e.light );
-			e.light[3] = lamp->radius;
-			e.darkness = darkness * share[i] * choice->weights[i] / total;
-			// (where the ground is further from the lamp than the floor under the character, the shadow fades:
-			// post_rt_shadow.frag)
-			const vec3_t underfoot = { mid[0], mid[1], floorZ + 24.0f };
-			e.reach = Distance( lamp->origin, underfoot );
-			e.rtType = SHADOW_RT_LAMP;
-			shRtEntries.push_back( e );
-			numLamps++;
 		}
 	}
-	if ( !numLamps && shRtEntries.size() < SHADOWMAP_MAX_RT ) {
-		RB_ShadowRtArea( &e, mins, maxs, L, 1.0f, pad * 2.0f );	// (seen along a direction, the shadow is as large as the caster)
-		VectorCopy( L, e.light );
-		e.light[3] = spread * 2.0f;
-		e.darkness = darkness * SHADOW_GRID_GUESS;
-		e.rtType = SHADOW_RT_DIRECTION;
+	if ( !count ) {
+		ids[count] = SHADOW_FADE_GRID;
+		dark[count++] = darkness * SHADOW_GRID_GUESS;
+	}
+
+	// faded from the last frame's
+	if ( level ) {
+		const shadowFade_t *fade = RB_ShadowFade( mid, ids, dark, count );
+		count = 0;
+		for ( int i = 0; i < SHADOW_FADE_SLOTS; i++ ) {
+			if ( fade->ids[i] != -1 && fade->darkness[i] > 0.0f ) {
+				ids[count] = fade->ids[i];
+				dark[count++] = fade->darkness[i];
+			}
+		}
+	}
+
+	for ( int i = 0; i < count && shRtEntries.size() < SHADOWMAP_MAX_RT; i++ ) {
+		if ( ids[i] == SHADOW_FADE_GRID ) {
+			RB_ShadowRtArea( &e, mins, maxs, L, 1.0f, pad * 2.0f );	// (seen along a direction, the shadow is as large as the caster)
+			VectorCopy( L, e.light );
+			e.light[3] = spread * 2.0f;
+			e.darkness = dark[i];
+			e.rtType = SHADOW_RT_DIRECTION;
+			shRtEntries.push_back( e );
+			continue;
+		}
+		const shadowLamp_t *lamp = &shLamps[ids[i]];
+		vec3_t toLamp;
+		VectorSubtract( lamp->origin, mid, toLamp );
+		const float dist = VectorNormalize( toLamp );
+		// the shadow is the caster's seen from the lamp, larger the further the ground is behind it than the caster
+		// (down to SHADOW_RT_BELOW under its floor: down a step or off a ledge, post_rt_shadow.frag)
+		const float toFloor = ( lamp->origin[2] - ( floorZ - SHADOW_RT_BELOW ) ) / Q_max( toLamp[2], 0.1f );
+		RB_ShadowRtArea( &e, mins, maxs, toLamp, Com_Clamp( 1.0f, 4.0f, toFloor / Q_max( dist, 1.0f ) ), pad );
+		VectorCopy( lamp->origin, e.light );
+		e.light[3] = lamp->radius;
+		e.darkness = dark[i];
+		// (where the ground is further from the lamp than the floor under the character, the shadow fades:
+		// post_rt_shadow.frag)
+		const vec3_t underfoot = { mid[0], mid[1], floorZ + 24.0f };
+		e.reach = Distance( lamp->origin, underfoot );
+		e.rtType = SHADOW_RT_LAMP;
 		shRtEntries.push_back( e );
 	}
 	if ( shRtEntries.size() < SHADOWMAP_MAX_RT ) {
@@ -1158,6 +1312,10 @@ static void RB_ShadowMapsFinish( void )
 		memset( shAtlas, 0, sizeof( shAtlas ) );
 	}
 	shRtEntries.clear();
+	const bool fading = rayTraced && tr.world && !( backEnd.refdef.rdflags & RDF_NOWORLDMODEL );
+	if ( fading ) {
+		shFadePass++;	// (a view of the level: its characters are found again in RB_ShadowFade)
+	}
 
 	for ( size_t c = 0; c < casters.size() && numMaps < SHADOWMAP_MAX_CASTERS; c++ ) {
 		const shadowCaster_t	*caster = &casters[c];
@@ -1251,6 +1409,11 @@ static void RB_ShadowMapsFinish( void )
 			}
 			RB_ShadowRtEntries( mins, maxs, map->floorZ, L, map->light[3], map->darkness, first->strength );
 		}
+	}
+	if ( fading ) {
+		// (the characters not in this view are forgotten: one that comes back casts its shadows at once)
+		shFades.erase( std::remove_if( shFades.begin(), shFades.end(),
+			[]( const shadowFade_t &f ) { return f.pass != shFadePass; } ), shFades.end() );
 	}
 
 	if ( numMaps ) {

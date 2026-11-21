@@ -32,7 +32,7 @@ along with this program; if not, see <http://www.gnu.org/licenses/>.
 #define SHADOWMAP_TILES			4		// tiles on a side of the atlas
 #define SHADOWMAP_ATLAS			( SHADOWMAP_TILE * SHADOWMAP_TILES )
 #define SHADOWMAP_MAX_CASTERS	( SHADOWMAP_TILES * SHADOWMAP_TILES )
-#define SHADOWMAP_MAX_RT		( SHADOWMAP_MAX_CASTERS * 3 )	// ray traced: entries for all of them (up to 2 lamps, a contact shadow each)
+#define SHADOWMAP_MAX_RT		( SHADOWMAP_MAX_CASTERS * 5 )	// ray traced: entries for all of them (up to 4 lamps, 2 of them fading, and a contact shadow each)
 
 // One caster. Each row maps a position in the view's eye space (x, y, z, 1) to: s and t in the atlas, the height
 // towards the light normalized to the caster's own range (0 the lowest point of the caster, 1 the highest; the tile
@@ -62,8 +62,9 @@ void		R_ShadowLampsLoad( const char *entities, int length );
 
 #define LAMPS_AT_MAX	4
 
-// The lamps that light a point most and that it can see (traces through the level: R_LampTrace), with how much light
-// each gave it in the map compiler's units, colour included (kept for the 16 units cube the point is in)
+// The lamps that light a point most as it sees them (traces through the level from three heights: R_LampTrace), with
+// how much light each gives it in the map compiler's units, colour included, times how much of it is seen (kept for
+// the 16 units cube the point is in)
 typedef struct {
 	int		count;
 	int		lamps[LAMPS_AT_MAX];
@@ -87,7 +88,7 @@ void		RB_ShadowMapsApply( const shadowMapCaster_t *casters, int numCasters, cons
 int			R_ShadowSetting( void );
 
 // Ray traced (r_rayTracing, Setup > More Video > Ray Tracing, makes the shadows of every cg_shadows but 0 ray traced): the
-// renderer can (Vulkan with ray tracing, r_rtAvail), what is asked of it (0 off, 1 medium, 2 high), and darkening the
+// renderer can (Vulkan with ray tracing, r_rtAvail), whether it is asked for (0 off, 1 on), and darkening the
 // 3D view by the entries (several for a caster, see rtType) with rays against the triangles of all casters (xyz: 3
 // floats a point, world space; indexes: 3 a triangle)
 qboolean	R_RayTracedShadows_Available( void );

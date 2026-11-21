@@ -168,7 +168,7 @@ them, the mouse wheel, or the arrow keys.
 | Anti-Aliasing (Off, 2x, 4x, 8x) | Video | Smooths the jagged edges of everything, including leaves, fences and grates. Higher is smoother and slower. The quality presets set it for you. |
 | Anisotropic Filtering (Off to 16x) | More Video | Keeps floors and walls sharp when seen at a slant. Costs almost nothing on modern cards. |
 | Shadows (None, Simple, Volumetric, Soft) | More Video | The characters' shadows. Simple is a round patch under the feet. Volumetric has the character's shape, on the ground. **Soft** also falls on walls and steps, with edges that blur further from the character. |
-| Ray Tracing (Off, Medium, High) | More Video | Needs a graphics card with ray tracing, in single player. See below. |
+| Ray Tracing (Off, On) | More Video | Needs a graphics card with ray tracing, in single player. See below. |
 | Ambient Occlusion | More Video | Soft shading in corners and where objects meet, which adds depth. |
 | Bloom | More Video | A soft glow around the brightest lights. |
 | SMAA Edge Smoothing | More Video | Smooths edges without blurring textures; works with or without Anti-Aliasing. |
@@ -194,9 +194,9 @@ With Ray Tracing on:
 - **Characters block that light too**, including the one holding the saber, so a duel throws the fighters' shadows
   onto the walls and floor around them.
 
-**Medium** is the efficient setting: on a Radeon RX 7800 XT at 3440x1440 it costs less than the Soft shadows do.
-**High** traces more rays and works at the full resolution of the screen, for smoother shadow edges with less grain,
-at a higher cost; it traces its extra rays only where they make a difference, along the edges of shadows.
+Ray tracing works at the full resolution of the screen, for smooth shadow edges with little grain; it traces its
+extra rays only where they make a difference, along the edges of shadows. (It used to have a cheaper Medium step; with
+at most two lamp shadows a character, the full quality is the only one.)
 
 More detail on the effects and what each costs: [docs/post-processing.md](docs/post-processing.md),
 [docs/shadows.md](docs/shadows.md), [docs/antialiasing.md](docs/antialiasing.md).

@@ -1686,7 +1686,7 @@ static void Menu_AddEffectRows( menuDef_t *menu, itemDef_t *driverButton )
 		{ "dlightglsl", "r_dlightGLSL", "r_glslAvail", "Shader Dynamic Lights:", "Light from sabers, blasters and explosions follows the shape of what it falls on. Detailed: it picks out the bumps of the surface too." },
 		{ "lightshafts", "r_lightShafts", "r_postAvail", "Light Shafts:", "Rays of sunlight through gaps and around edges, on levels with a sun." },
 		{ "eyeadaptation", "r_eyeAdaptation", "r_postAvail", "Eye Adaptation:", "Dark places brighten as your eyes get used to them, over a second or two." },
-		{ "raytracing", "r_rayTracing", "r_rtAvail", "Ray Tracing:", "Exact shadows of the characters, and the light of sabers, blasters and explosions stops at walls. High: smoother shadows, slower." },
+		{ "raytracing", "r_rayTracing", "r_rtAvail", "Ray Tracing:", "Exact shadows of the characters, and the light of sabers, blasters and explosions stops at walls." },
 		{ "lamplighting", "r_lampLighting", NULL, "Lamp Lighting:", "Characters lit from the level's own lamps, each from its side, as their shadows say (Jedi Outcast levels have them)." },
 		{ "softparticles", "r_softParticles", "r_softAvail", "Soft Particles:", "Smoke, sparks and glows fade where they meet walls and floors, instead of ending in a hard line." },
 	};
@@ -1736,25 +1736,7 @@ static void Menu_AddEffectRows( menuDef_t *menu, itemDef_t *driverButton )
 		row->descText = String_Alloc( effects[e].desc );
 		row->cvarTest = NULL;
 		row->cvarFlags = 0;
-		if ( !Q_stricmp( effects[e].name, "raytracing" ) )
-		{
-			// three steps instead of off and on: the "off" of the row it was copied from (already in the language of
-			// the game), then the two qualities
-			static const char *const names[] = { "Medium", "High" };
-			static const float values[] = { 1.0f, 2.0f };
-			multiDef_t *multiPtr = (multiDef_t *)row->typeData;
-
-			multiPtr->cvarValue[0] = 0.0f;
-			multiPtr->count = 1;
-			for ( size_t k = 0; k < ARRAY_LEN( names ) && multiPtr->count < MAX_MULTI_CVARS; k++ )
-			{
-				multiPtr->cvarList[multiPtr->count] = String_Alloc( names[k] );
-				multiPtr->cvarValue[multiPtr->count] = values[k];
-				multiPtr->count++;
-			}
-			multiPtr->strDef = qfalse;
-		}
-		else if ( !Q_stricmp( effects[e].name, "lamplighting" ) )
+		if ( !Q_stricmp( effects[e].name, "lamplighting" ) )
 		{
 			// off (copied), with ray tracing (the default: its shadows are cast from the same lamps), always
 			static const char *const names[] = { "With Ray Tracing", "Always" };

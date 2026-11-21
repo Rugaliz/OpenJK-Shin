@@ -87,26 +87,24 @@ the CPU), against 1.2 ms for the stencil shadows.
 
 ## Ray traced shadows (`r_rayTracing`)
 
-Setup > More Video > Ray Tracing: Off, Medium (`r_rayTracing 1`) or High (`r_rayTracing 2`), in all four games with the
+Setup > More Video > Ray Tracing: Off or On (`r_rayTracing 1`), in all four games with the
 Vulkan renderer on a graphics card with ray tracing (`r_rtAvail` 1, see
 [the Vulkan renderer](vulkan-renderer.md#ray-tracing-for-shadows-in-progress)). It is a setting of its own, apart from
 Shadows: with it on, the shadows of the characters are ray traced whenever Shadows is not None, Simple included (the
 round patch under the feet and the flattened copy of `cg_shadows 3` are then not drawn: the ray traced shadow is the
 only one, in cutscenes too), and the dynamic lights get shadows whatever Shadows is. (It used to be a choice of the
-Shadows row, `cg_shadows 5`; a settings file that has it is turned into Soft with Ray Tracing at Medium.)
+Shadows row, `cg_shadows 5`; a settings file that has it is turned into Soft with Ray Tracing on. It then had two
+qualities, Medium at half the size of the view with half the rays, and High; `r_rayTracing 2`, High, is turned into 1:
+On is what High was.)
 
 The characters are found as for the shadow maps (the floor under them, how dark, the area their shadow can fall in),
 but instead of a 128 x 128 depth map each, all their triangles go into a ray tracing structure every frame, and from
 every pixel in a character's area rays, spread over the size of its light, are traced against it. So the shadow is
 exact at any size and distance: fingers, the hilt of a saber, the gap between the legs, with no blocks, soft at the
 edges. It is done in one pass for all the characters, and blurred along the surfaces at full size (the blur of the
-ambient occlusion, which stops at edges in depth):
-
-* **Medium**: at half the size of the view (a quarter of the pixels), two rays a pixel for each light, and two more
-  between them where the first two disagree (the edge of a shadow: elsewhere the character is wholly in the way of the
-  light, or wholly not).
-* **High**: at the full size of the view, four rays a pixel for each light, and four more where they disagree. The
-  edges are smoother and finer, with less grain.
+ambient occlusion, which stops at edges in depth), at the full size of the view: four rays a pixel for each light, and
+four more between them where the first four disagree (the edge of a shadow: elsewhere the character is wholly in the
+way of the light, or wholly not).
 
 **The lamps of the level.** The levels are lit by lamps (the "light" entities the map compiler lit them with), and the
 lighting of every surface was worked out from them when the level was made: it stays as it is, with the shadows the
@@ -117,8 +115,14 @@ the character as the map compiler worked it out, colour and spotlight cones incl
 where that one gives close to as much light (a lamp nearby): it fades in from 30% of the brightest's light and is whole
 from 50%, so it does not pop as the character walks, and the two share the darkness by their light. Up to four lamps
 still light the character (`r_lampLighting`); only the two cast shadows, as games with ray traced shadows mostly do, so
-there is not a fan of faint shadows under several lamps. Walking past a lamp turns its shadow around the character. What a character can see is found with the game's own collision
-traces, and kept for the 16 units cube it stands in, so one that stands still costs nothing. Where there are no lamps,
+there is not a fan of faint shadows under several lamps. Walking past a lamp turns its shadow around the character.
+What a character can see is found with the game's own collision traces, from three heights (its middle and 20 units
+above and below it: about the head and the feet), so a lamp coming out from behind an edge gives its light and shadow a
+third at a time; it is kept for the 16 units cube the character stands in, so one that stands still costs nothing.
+And the shadows fade: each character's are kept from frame to frame (found again by where it is), and each goes to
+what it should be over about a quarter of a second, so a lamp hidden by a pillar, or a second lamp taking the place of
+another, turns the shadow from one direction to the other instead of at once. A character that comes into view casts
+its shadows at once. Where there are no lamps,
 the shadow comes from the one direction of the level's light grid (the strongest light at the character, as worked out
 when the level was made), fainter and softer than a lamp's as it is a guess. `r_rtLamps 0` uses the grid's direction
 everywhere.
@@ -145,16 +149,17 @@ is seen, and in the Jedi Academy levels without lamps, the grid's light as befor
 
 **Contact shadows.** Around the feet of every character, short rays from the floor all around (32 units) find how much
 of the light from no one direction the character takes away close to it: the darkening where a foot meets the floor or
-a hand rests on a crate, which grounds the character even where the direction of the light is not known. Three rays
-at Medium, four at High, only within the character's size of its middle.
+a hand rests on a crate, which grounds the character even where the direction of the light is not known. Four rays,
+only within the character's size of its middle.
 
 With the lamps and the contact shadows, on a Jedi Outcast level at 3440 x 1440 with a character holding a lit saber
-close to the camera (its shadow areas take much of the view), a frame took 9.3 ms at Medium and 13.9 ms at High,
-against 8.8 and 12.0 ms with one shadow from the grid's direction.
+close to the camera (its shadow areas take much of the view), a frame took 13.9 ms with ray tracing at its full
+quality (then called High; 9.3 ms at the old Medium), against 12.0 ms with one shadow from the grid's direction; that
+was with up to four lamp shadows a character, now two at most.
 
 At 3440 x 1440 with 8x multisampling on a Radeon RX 7800 XT, nine characters in view, a frame took 6.1 ms with the soft
-shadows (shadow maps), 5.0 ms with Medium and 6.1 ms with High; with one of them holding a lit saber, 6.3, 5.9 and
-8.0 ms. Medium is the cheaper of the two kinds of soft shadows on a card with ray tracing.
+shadows (shadow maps), 6.1 ms with ray tracing at its full quality (5.0 ms at the old Medium); with one of them holding
+a lit saber, 6.3 and 8.0 ms (5.9 at Medium).
 
 Cost: with seven characters in view at 1280 x 720 on a Radeon RX 7800 XT, about 1.4 ms a frame (0.5 of it building the
 structure of 19,500 triangles), against 0.34 ms of graphics card time for the shadow maps (which draw their maps on the
@@ -169,7 +174,7 @@ hide the blade. With Ray Tracing, the dynamic lights are always drawn by the sha
 that is set).
 
 A lightsaber or a blaster bolt is a light along a line (see [post-processing](post-processing.md)): rays go to points
-spread along it, so its shadows are soft, as a long light makes them: four at Medium, eight at High. Every other one
+spread along it, so its shadows are soft, as a long light makes them: eight. Every other one
 goes first, over the whole line; only where they disagree, at the edge of a shadow, do the ones between them go too
 (elsewhere the whole line is seen, or hidden, from the pixel). At 3440x1440 with nine characters in view, one lit saber costs 1.0 ms a frame on a Radeon RX 7800 XT (it was
 1.45 ms with four rays everywhere), a blaster firing about 0.2 ms. Characters block these lights too, the

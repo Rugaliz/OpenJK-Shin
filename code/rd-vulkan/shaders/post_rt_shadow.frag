@@ -2,12 +2,11 @@
 #extension GL_EXT_ray_query : require
 #extension GL_EXT_buffer_reference : require
 
-// The shadows of the characters, ray traced (r_rayTracing), all of them in one pass: at Medium at half the size of the
-// view, at High at its full size. Each character has a few entries (tr_shadow_volumes.h, RB_ShadowRtEntries): one for
+// The shadows of the characters, ray traced (r_rayTracing), all of them in one pass at the full size of the view. Each character has a few entries (tr_shadow_volumes.h, RB_ShadowRtEntries): one for
 // each lamp of the level that lights it, or one for the light grid's direction where there are none, and a contact
 // shadow. A pixel is tested against the area an entry's shadow can fall in (the character seen from its light,
 // padded), and only for those it is in, rays go against the triangles of the characters (vk_rt.cpp, instance mask
-// 0x04): towards the light, spread over its size (two at Medium, four at High, and as many more between them where
+// 0x04): towards the light, spread over its size (four, and as many more between them where
 // those disagree: the edge of a shadow), or for the contact shadow a few short ones all around the surface. The result
 // is the factor the picture is multiplied by; the rays are few, a blur along the surfaces follows (post_ssao_blur.frag).
 
@@ -24,7 +23,7 @@ layout(buffer_reference, std430, buffer_reference_align = 16) readonly buffer Ca
 
 layout(push_constant) uniform P {
 	vec4 a; vec4 b; vec4 c; vec4 row0; vec4 row1; vec4 row2;
-	Casters casters; uint count; uint quality;
+	Casters casters; uint count;
 } p;
 // a: proj [0] [5] [8] [9]; b: proj [10] [14], depth uv scale; c: depth uv bias; row0-2: from the eye to the world
 
@@ -109,7 +108,7 @@ void main()
 			// falls on it), and how many of them a character stops; few, as it is soft (the blur does the rest), and
 			// only near the character
 			if (distance(world, c.light.xyz) > c.params.w) continue;
-			int rays = p.quality > 1u ? 4 : 3;
+			const int rays = 4;
 			vec3 side = normalize(abs(n.z) < 0.9 ? cross(n, vec3(0.0, 0.0, 1.0)) : cross(n, vec3(1.0, 0.0, 0.0)));
 			vec3 up = cross(side, n);
 			float hits = 0.0;
@@ -141,7 +140,7 @@ void main()
 		// one first, the ones between them only where those disagree (the edge of a shadow)
 		vec3 side = normalize(abs(l.z) < 0.9 ? cross(l, vec3(0.0, 0.0, 1.0)) : cross(l, vec3(1.0, 0.0, 0.0)));
 		vec3 up = cross(side, l);
-		int rays = p.quality > 1u ? 8 : 4;
+		const int rays = 8;
 		float hidden = 0.0;
 		for (int r = 0; r < rays; r += 2) {
 			hidden += blockedTowards(world + n * 0.5, l, side, up, turn, r, rays, spread, tMax);

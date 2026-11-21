@@ -16,7 +16,7 @@ layout(push_constant) uniform Constants
 	vec4 lightHalf;		// xyz: a light along a line, from light.xyz to an end (0 for a light at a point)
 #ifdef RAY_QUERY
 	vec4 toWorld0, toWorld1, toWorld2;	// from the space of the surface to the world (vkDlightShadow_t)
-	vec4 shadow;						// x: 1 for the rays, y: the quality (2 High: more rays)
+	vec4 shadow;						// x: 1 for the rays
 #endif
 } pc;
 
@@ -122,11 +122,11 @@ void main()
 		vec3 n = dot(wN, wN) > 1e-12 ? normalize(wN) : vec3(0.0);
 		float seen;
 		if (dot(wHalf, wHalf) > 1e-6) {
-			// a line: points spread along it (four, eight at High), moved by a different amount at every pixel. Every
+			// a line: points spread along it (eight), moved by a different amount at every pixel. Every
 			// other one goes first, over the whole line; only where they disagree (the edge of a shadow) are the ones
 			// between them traced too, as elsewhere the whole line is seen, or hidden, from the pixel: half the rays
 			// for most of what is lit
-			const int count = pc.shadow.y > 1.5 ? 8 : 4;
+			const int count = 8;
 			float turn = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
 			vec3 start = wLight - wHalf, step = wHalf * (2.0 / float(count));
 			float first = 0.0;

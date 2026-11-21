@@ -936,6 +936,10 @@ bool VK_Init( glconfig_t *glConfig )
 	r_lowLatency = VK_CvarGet( "r_lowLatency", "1", CVAR_ARCHIVE_ND );
 	r_vkRayTracing = VK_CvarGet( "r_vkRayTracing", "1", CVAR_ARCHIVE_ND | CVAR_LATCH );	// 0: never turn ray tracing on, even where the device has it
 	r_rayTracing = VK_CvarGet( "r_rayTracing", "0", CVAR_ARCHIVE_ND );
+	if ( r_rayTracing->integer > 1 )
+	{
+		ri.Cvar_Set( "r_rayTracing", "1" );	// (2 was High, when there were two qualities: on is that one now)
+	}
 
 	// cg_shadows 5 was the ray traced shadows before ray tracing had a setting of its own: the soft ones, ray traced
 	cvar_t *shadows = VK_CvarGet( "cg_shadows", "1", 0 );

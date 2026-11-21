@@ -272,7 +272,7 @@ void		VK_AllocateGeometry( vkGeometry_t *geometry, int vertexCount, int indexCou
 // pipelines, from the program's uniforms (vk_gl.cpp)
 typedef struct vkDlightShadow_s {
 	float	toWorld[12];	// 3 rows: from the space of the surface to the world
-	float	shadow[4];		// x: 1 for the rays, y: R_RayTracing
+	float	shadow[4];		// x: 1 for the rays
 } vkDlightShadow_t;
 
 // this frame's ray tracing structure of the level, for the rays of the dynamic lights (VK_NULL_HANDLE: none)
@@ -306,5 +306,5 @@ extern cvar_t	*r_lowLatency;
 extern PFN_vkWaitForPresentKHR	qvkWaitForPresentKHR;
 #endif
 
-// r_rayTracing: 0 off, 1 medium, 2 high (Setup > More Video > Ray Tracing); R_RayTracing says what is drawn
+// r_rayTracing: 0 off, 1 on (Setup > More Video > Ray Tracing); R_RayTracing says what is drawn
 extern cvar_t	*r_rayTracing;

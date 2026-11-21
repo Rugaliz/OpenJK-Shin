@@ -281,10 +281,10 @@ static void FreeImages( void )
 }
 
 // the images for a view of this size, if they are not there yet
-// the size of the image of the ray traced shadows for a view this wide (or high): half of it, all of it at High
+// the size of the image of the ray traced shadows for a view this wide (or high): all of it
 static int RtShadowSize( int size )
 {
-	return ( r_rayTracing && r_rayTracing->integer >= 2 ) ? size : ( size + 1 ) / 2;
+	return size;
 }
 
 static bool EnsureImages( int width, int height )
@@ -1264,9 +1264,8 @@ RB_RayTracedShadowsApply
 
 The ray traced shadows of the characters (r_rayTracing, see tr_shadow_maps.h): their triangles into the frame's ray
 tracing structure, the casters into a buffer the shader reads by its address, then one pass over the view into
-post.rtShadow, where each pixel traces rays only for the casters whose shadow can fall on it: at Medium at half the
-size of the view (a quarter of the rays), four rays a pixel; at High at its full size, eight rays a pixel where the
-first four disagree. Blurred along the surfaces at the size of the view into post.shadow, and multiplied into the
+post.rtShadow, where each pixel traces rays only for the casters whose shadow can fall on it, at the full size of the
+view: four rays a pixel towards a light, eight where the first four disagree. Blurred along the surfaces at the size of the view into post.shadow, and multiplied into the
 picture where the stencil does not mark a character.
 =================
 */
@@ -1281,7 +1280,7 @@ int R_RayTracing( void )
 	{
 		return 0;
 	}
-	return r_rayTracing->integer >= 2 ? 2 : 1;
+	return 1;
 }
 
 // with ray tracing, the dynamic lights' rays keep them from going through walls (dlight_rt.frag)
@@ -1391,10 +1390,9 @@ void RB_RayTracedShadowsApply( const shadowMapCaster_t *casters, int numCasters,
 		}
 	}
 	const VkDeviceAddress address = post.rtCasters[slot].address + offset;
-	const uint32_t count = (uint32_t)numCasters, quality = (uint32_t)R_RayTracing();
+	const uint32_t count = (uint32_t)numCasters;
 	memcpy( push + 24, &address, sizeof( address ) );
 	memcpy( push + 26, &count, sizeof( count ) );
-	memcpy( push + 27, &quality, sizeof( quality ) );
 	RunPass( PASS_RT_SHADOW, &post.rtShadow, false, inputs, push, 28, NULL, scene );
 
 	// the few rays a pixel has, blurred along the surfaces (the blur of the ambient occlusion)
