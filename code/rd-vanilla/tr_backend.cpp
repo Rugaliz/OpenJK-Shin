@@ -809,6 +809,7 @@ void RB_RenderDrawSurfList( drawSurf_t *drawSurfs, int numDrawSurfs ) {
 					RB_ShadowFinish();
 #ifdef RD_VULKAN
 					VK_TimeEnd( shadowTime );
+					VK_ShadowPauseDone();
 					const int dlightTime = VK_TimeBegin( "dlights after shadows" );
 #endif
 					RB_DrawDeferredDlights();
@@ -1010,6 +1011,7 @@ void RB_RenderDrawSurfList( drawSurf_t *drawSurfs, int numDrawSurfs ) {
 		RB_ShadowFinish();
 #ifdef RD_VULKAN
 		VK_TimeEnd( shadowTime );
+		VK_ShadowPauseDone();
 		const int dlightTime = VK_TimeBegin( "dlights after shadows" );
 #endif
 		RB_DrawDeferredDlights();

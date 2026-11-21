@@ -477,7 +477,7 @@ void VK_CopyFramebuffer( GLuint id, int createWidth, int createHeight, int dstX,
 	}
 
 	VK_EnsureFrame();
-	VK_EndRenderPass();
+	VK_ResolveColor();
 	VkCommandBuffer cmd = vk.cmd;
 	VK_ImageBarrier( cmd, vk.colorImage, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
 		VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_READ_BIT );

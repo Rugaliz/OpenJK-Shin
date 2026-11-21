@@ -34,6 +34,9 @@ void VK_RT_NewLevel( void );
 // Before a view is drawn: the ray tracing structure the dynamic lights' rays use (vk_post.cpp).
 void VK_RT_BeginView( void );
 
+// The shadows' pause of the view is over: the colour is resolved again when a pass ends (vk_post.cpp).
+void VK_ShadowPauseDone( void );
+
 // The GPU's time for a stage of the frame, from VK_TimeBegin (name: a string that stays) to VK_TimeEnd with what it
 // returned (-1: not timed), printed with r_vkProfile 2 (vk_frame.cpp).
 int VK_TimeBegin( const char *name );

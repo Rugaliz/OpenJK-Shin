@@ -83,6 +83,11 @@ typedef struct vk_s {
 	VkImageView					msaaDepthView;
 	VkRenderPass				renderPassClear;	// first pass of the frame: clears colour, depth and stencil
 	VkRenderPass				renderPassLoad;		// after the frame was interrupted (copies, read backs): keeps them
+	VkRenderPass				renderPassClearDepthOnly;	// the same, multisampled, resolving only the depth (else none)
+	VkRenderPass				renderPassLoadDepthOnly;
+	bool						skipColorResolve;	// the passes begun now resolve only the depth (the shadows' pause)
+	bool						passResolvesColor;	// the pass that is open does
+	bool						colorStale;			// vk.colorImage is not what was drawn (VK_ResolveColor)
 	VkFramebuffer				framebuffer;
 
 	// frames
@@ -302,6 +307,7 @@ void		VK_ShutdownPost( void );
 double		VK_Now( void );			// milliseconds
 void		VK_Slow( const char *what, double start );
 void		VK_ShutdownTimes( void );
+void		VK_ResolveColor( void );	// ends the pass; vk.colorImage as drawn (vk_frame.cpp)
 extern cvar_t	*r_vkProfile;
 extern cvar_t	*r_lowLatency;
 #ifdef VK_KHR_present_wait

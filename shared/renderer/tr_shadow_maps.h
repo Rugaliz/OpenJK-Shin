@@ -86,6 +86,8 @@ void		RB_ShadowMapsApply( const shadowMapCaster_t *casters, int numCasters, cons
 // r_rtAvail) every setting but 0 is the ray traced shadow (4, the shadow maps where the rays fail), so the simple and
 // the planar ones are not drawn under it; the cgames choose the same way (CG_SHADOWS)
 int			R_ShadowSetting( void );
+// whether the shadows of the characters stop the drawing of a view to read its depth (shadow maps, ray traced)
+qboolean	RB_ShadowsPause( void );
 
 // Ray traced (r_rayTracing, Setup > More Video > Ray Tracing, makes the shadows of every cg_shadows but 0 ray traced): the
 // renderer can (Vulkan with ray tracing, r_rtAvail), whether it is asked for (0 off, 1 on), and darkening the

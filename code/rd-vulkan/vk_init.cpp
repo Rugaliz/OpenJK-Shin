@@ -493,8 +493,11 @@ static VkRenderPass VK_CreateRenderPass( bool clear )
 }
 
 // the pass of a multisampled frame: colour and depth are drawn at vk.samples and resolved into the single sample images,
-// which everything else (read backs, copies, the final blit) works with
-static VkRenderPass VK_CreateRenderPassMultisampled( bool clear )
+// which everything else (read backs, copies, the final blit) works with; without resolveColor only the depth is (the
+// pause the shadows make in a view, which reads only the depth: VK_ResolveColor resolves the colour when it is needed).
+// (Passes of one subpass are compatible whatever their resolve attachments: the pipelines and the framebuffer of one
+// serve the other.)
+static VkRenderPass VK_CreateRenderPassMultisampled( bool clear, bool resolveColor )
 {
 	VkAttachmentDescription2 attachments[4] = {};
 	for ( int i = 0; i < 4; i++ )
@@ -560,7 +563,9 @@ static VkRenderPass VK_CreateRenderPassMultisampled( bool clear )
 	subpass.pipelineBindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS;
 	subpass.colorAttachmentCount = 1;
 	subpass.pColorAttachments = &colorRef;
-	subpass.pResolveAttachments = &resolveColorRef;
+	VkAttachmentReference2 unusedRef = { VK_STRUCTURE_TYPE_ATTACHMENT_REFERENCE_2 };
+	unusedRef.attachment = VK_ATTACHMENT_UNUSED;
+	subpass.pResolveAttachments = resolveColor ? &resolveColorRef : &unusedRef;
 	subpass.pDepthStencilAttachment = &depthRef;
 
 	VkSubpassDependency2 dependencies[2] = { { VK_STRUCTURE_TYPE_SUBPASS_DEPENDENCY_2 }, { VK_STRUCTURE_TYPE_SUBPASS_DEPENDENCY_2 } };
@@ -667,8 +672,11 @@ static void VK_CreateRenderTarget( void )
 	}
 
 	const bool multisampled = vk.samples != VK_SAMPLE_COUNT_1_BIT;
-	vk.renderPassClear = multisampled ? VK_CreateRenderPassMultisampled( true ) : VK_CreateRenderPass( true );
-	vk.renderPassLoad = multisampled ? VK_CreateRenderPassMultisampled( false ) : VK_CreateRenderPass( false );
+	vk.renderPassClear = multisampled ? VK_CreateRenderPassMultisampled( true, true ) : VK_CreateRenderPass( true );
+	vk.renderPassLoad = multisampled ? VK_CreateRenderPassMultisampled( false, true ) : VK_CreateRenderPass( false );
+	vk.renderPassClearDepthOnly = multisampled ? VK_CreateRenderPassMultisampled( true, false ) : VK_NULL_HANDLE;
+	vk.renderPassLoadDepthOnly = multisampled ? VK_CreateRenderPassMultisampled( false, false ) : VK_NULL_HANDLE;
+	vk.skipColorResolve = vk.colorStale = false;
 
 	// (multisampled: the multisampled images first, the single sample ones they are resolved into after)
 	const VkImageView views[4] = { multisampled ? vk.msaaColorView : vk.colorView, multisampled ? vk.msaaDepthView : vk.depthView,
@@ -733,6 +741,12 @@ static void VK_DestroyRenderTarget( void )
 	vkDestroyFramebuffer( vk.device, vk.framebuffer, NULL );
 	vkDestroyRenderPass( vk.device, vk.renderPassClear, NULL );
 	vkDestroyRenderPass( vk.device, vk.renderPassLoad, NULL );
+	if ( vk.renderPassClearDepthOnly )
+	{
+		vkDestroyRenderPass( vk.device, vk.renderPassClearDepthOnly, NULL );
+		vkDestroyRenderPass( vk.device, vk.renderPassLoadDepthOnly, NULL );
+		vk.renderPassClearDepthOnly = vk.renderPassLoadDepthOnly = VK_NULL_HANDLE;
+	}
 	if ( vk.samples != VK_SAMPLE_COUNT_1_BIT )
 	{
 		vkDestroyImageView( vk.device, vk.msaaDepthView, NULL );

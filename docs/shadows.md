@@ -101,10 +101,22 @@ The characters are found as for the shadow maps (the floor under them, how dark,
 but instead of a 128 x 128 depth map each, all their triangles go into a ray tracing structure every frame, and from
 every pixel in a character's area rays, spread over the size of its light, are traced against it. So the shadow is
 exact at any size and distance: fingers, the hilt of a saber, the gap between the legs, with no blocks, soft at the
-edges. It is done in one pass for all the characters, and blurred along the surfaces at full size (the blur of the
-ambient occlusion, which stops at edges in depth), at the full size of the view: four rays a pixel for each light, and
-four more between them where the first four disagree (the edge of a shadow: elsewhere the character is wholly in the
-way of the light, or wholly not).
+edges. It is done in one pass for all the characters: four rays a pixel for each light, and four more between them
+where the first four disagree (the edge of a shadow: elsewhere the character is wholly in the way of the light, or
+wholly not).
+
+It is traced at 75% of the size of the view (`r_rtScale`, 0.5 to 1: about half the pixels), blurred along the surfaces
+at that size (the blur of the ambient occlusion, which stops at edges in depth), and brought to the size of the view
+by the depth: of the four traced pixels around a pixel, those at about its depth count, so a shadow does not spill over
+the outline of a character. Only the part of the view the shadows can cover is traced (the characters' boxes, carried
+away from each light to below their floor); the rest is left alone. To read the depth, the view's drawing is paused
+(as for the shadow maps); with multisampling only the depth is resolved there, not the colour, which is resolved once
+at the end of the view as without shadows.
+
+Measured on a Radeon RX 7800 XT at 3440 x 1440 with 4x multisampling, SSAO, bloom, SMAA, light shafts and eye
+adaptation, nine Reborn around the player on mp/ffa3 (GPU times, `r_vkProfile 2`, one scene): no shadows 9.0 ms, Soft
+10.1, ray traced at 100% 15.3, at 75% 13.3, at 50% 11.9. In a lighter view of the same level (another launch):
+no shadows 3.5, Soft 3.9, ray traced 5.6 before these changes.
 
 **The lamps of the level.** The levels are lit by lamps (the "light" entities the map compiler lit them with), and the
 lighting of every surface was worked out from them when the level was made: it stays as it is, with the shadows the

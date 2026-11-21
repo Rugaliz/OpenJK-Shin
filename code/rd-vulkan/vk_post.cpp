@@ -47,7 +47,7 @@ enum {
 	PASS_SSAO, PASS_SSAO_BLUR, PASS_BLOOM_DOWN, PASS_BLOOM_UP, PASS_COMPOSITE,
 	PASS_SMAA_EDGES, PASS_SMAA_WEIGHTS, PASS_SMAA_BLEND, PASS_GAMMA, PASS_SHARPEN, PASS_SHADOW, PASS_SHADOW_MUL,
 	PASS_SHAFTS, PASS_SHAFTS_ADD, PASS_EYE, PASS_RT_DEBUG,
-	PASS_RT_SHADOW, PASS_COUNT
+	PASS_RT_SHADOW, PASS_RT_UPSAMPLE, PASS_COUNT
 };
 
 typedef struct {
@@ -76,6 +76,7 @@ static const passInfo_t passInfos[PASS_COUNT] = {
 	{ vk_spirv_post_eye_frag, sizeof( vk_spirv_post_eye_frag ), false },
 	{ vk_spirv_post_rt_debug_frag, sizeof( vk_spirv_post_rt_debug_frag ), false, false, true },
 	{ vk_spirv_post_rt_shadow_frag, sizeof( vk_spirv_post_rt_shadow_frag ), false, false, true },
+	{ vk_spirv_post_rt_upsample_frag, sizeof( vk_spirv_post_rt_upsample_frag ), false },
 };
 
 typedef struct {
@@ -121,6 +122,7 @@ static struct {
 	bool				softReady;					// for the view being drawn
 	bool				softFailed;
 	postImage_t			rtShadow;					// the ray traced shadows before the blur (RtShadowSize)
+	postImage_t			rtBlur;						// blurred one way, at that size
 	vkRtBuffer_t		rtCasters[VK_FRAMES_IN_FLIGHT];	// their casters (RT_CASTER_SECTIONS lots a frame, read by address)
 	int					rtCastersFrame[VK_FRAMES_IN_FLIGHT], rtCastersUsed[VK_FRAMES_IN_FLIGHT];
 	postImage_t			shaftsA, shaftsB;			// light shafts: the sky near the sun, then blurred towards it
@@ -269,6 +271,7 @@ static void FreeImages( void )
 	FreeImage( &post.sharp );
 	FreeImage( &post.shadow );
 	FreeImage( &post.rtShadow );
+	FreeImage( &post.rtBlur );
 	FreeImage( &post.shaftsA );
 	FreeImage( &post.shaftsB );
 	FreeImage( &post.lum );
@@ -281,10 +284,16 @@ static void FreeImages( void )
 }
 
 // the images for a view of this size, if they are not there yet
-// the size of the image of the ray traced shadows for a view this wide (or high): all of it
+// the size of the image of the ray traced shadows for a view this wide (or high): r_rtScale of it (0.5 to 1; the rays
+// are fewer the smaller, the blur and the bilateral upsample to the size of the view keep the edges where they belong)
+static cvar_t *r_rtScale;
 static int RtShadowSize( int size )
 {
-	return size;
+	if ( !r_rtScale )
+	{
+		r_rtScale = VK_CvarGet( "r_rtScale", "0.75", CVAR_ARCHIVE_ND );
+	}
+	return Q_max( 1, (int)( size * Com_Clamp( 0.5f, 1.0f, r_rtScale->value ) + 0.5f ) );
 }
 
 static bool EnsureImages( int width, int height )
@@ -308,7 +317,8 @@ static bool EnsureImages( int width, int height )
 		&& NewImage( &post.shaftsA, Q_max( width / LIGHT_SHAFTS_SCALE, 2 ), Q_max( height / LIGHT_SHAFTS_SCALE, 2 ) )
 		&& NewImage( &post.shaftsB, Q_max( width / LIGHT_SHAFTS_SCALE, 2 ), Q_max( height / LIGHT_SHAFTS_SCALE, 2 ) )
 		&& NewImage( &post.lum, EYE_LUM_SIZE, EYE_LUM_SIZE ) && NewImage( &post.lumAverage, 1, 1 )
-		&& NewImage( &post.rtShadow, RtShadowSize( width ), RtShadowSize( height ) );
+		&& NewImage( &post.rtShadow, RtShadowSize( width ), RtShadowSize( height ) )
+		&& NewImage( &post.rtBlur, RtShadowSize( width ), RtShadowSize( height ) );
 	for ( int i = 0; ok && i < POST_BLOOM_LEVELS; i++ )
 	{
 		ok = NewImage( &post.bloom[i], Q_max( width >> ( i + 1 ), 2 ), Q_max( height >> ( i + 1 ), 2 ) );
@@ -503,13 +513,18 @@ static VkPipeline GetPipeline( int pass )
 }
 
 // draws the fullscreen triangle of a pass into the target; load: add to what the target holds
+// (area: the part of the target drawn, the rest cleared; white: cleared to white instead of black)
 static void RunPass( int pass, const postImage_t *target, bool load, const postInput_t inputs[3], const float *push, int numPush = 16,
-	const VkRect2D *area = NULL, VkAccelerationStructureKHR scene = VK_NULL_HANDLE )
+	const VkRect2D *area = NULL, VkAccelerationStructureKHR scene = VK_NULL_HANDLE, bool white = false )
 {
 	const bool rayQuery = passInfos[pass].rayQuery;
 	const VkPipelineLayout layout = rayQuery ? post.rtPipelineLayout : post.pipelineLayout;
 	VkCommandBuffer cmd = vk.cmd;
-	const VkClearValue clear = {};
+	VkClearValue clear = {};
+	if ( white )
+	{
+		clear.color.float32[0] = clear.color.float32[1] = clear.color.float32[2] = clear.color.float32[3] = 1.0f;
+	}
 	VkRenderPassBeginInfo begin = { VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO };
 	begin.renderPass = load ? post.passLoad : post.passClear;
 	begin.framebuffer = target->framebuffer;
@@ -986,7 +1001,7 @@ void RB_PostProcess( void )
 	}
 
 	VK_EnsureFrame();
-	VK_EndRenderPass();	// (resolves the view into the single sample colour and depth)
+	VK_ResolveColor();	// (resolves the view into the single sample colour and depth)
 	VK_FlushUploads( false );
 
 	const VkImageAspectFlags depthAspects = VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT;
@@ -1129,7 +1144,7 @@ void RB_GammaPass( void )
 	}
 
 	VK_EnsureFrame();
-	VK_EndRenderPass();
+	VK_ResolveColor();
 	VK_FlushUploads( false );
 
 	// the picture into an image of its own (the same way up as RB_PostProcess copies the view)
@@ -1264,9 +1279,11 @@ RB_RayTracedShadowsApply
 
 The ray traced shadows of the characters (r_rayTracing, see tr_shadow_maps.h): their triangles into the frame's ray
 tracing structure, the casters into a buffer the shader reads by its address, then one pass over the view into
-post.rtShadow, where each pixel traces rays only for the casters whose shadow can fall on it, at the full size of the
-view: four rays a pixel towards a light, eight where the first four disagree. Blurred along the surfaces at the size of the view into post.shadow, and multiplied into the
-picture where the stencil does not mark a character.
+post.rtShadow, where each pixel traces rays only for the casters whose shadow can fall on it, at r_rtScale of the size
+of the view (0.75 by default) and only in the part of it their shadows can cover: four rays a pixel towards a light,
+eight where the first four disagree. Blurred along the surfaces at that size, brought to the view's size by the depth
+(post_rt_upsample.frag), and multiplied into the picture where the stencil does not mark a character. The view's
+multisampled colour is not resolved for this pause, only its depth (vk.skipColorResolve).
 =================
 */
 qboolean R_RayTracedShadows_Available( void )
@@ -1300,6 +1317,9 @@ render pass, so it ends the one that is open; the view's first draw opens anothe
 void VK_RT_BeginView( void )
 {
 	post.softReady = false;	// (the soft particles need the depth of this view, RB_SoftParticlesBegin)
+	// the shadows of the characters stop the view's drawing to read its depth (shadow maps, ray traced): until then
+	// the multisampled colour is not resolved, only the depth (VK_ShadowPauseDone)
+	vk.skipColorResolve = RB_ShadowsPause() && !( backEnd.refdef.rdflags & RDF_NOWORLDMODEL ) && !backEnd.viewParms.isPortal;
 	if ( !R_DlightShadows() || ( backEnd.refdef.rdflags & RDF_NOWORLDMODEL ) )
 	{
 		VK_DrawSetScene( VK_NULL_HANDLE );
@@ -1310,6 +1330,13 @@ void VK_RT_BeginView( void )
 	VK_EndRenderPass();
 	VK_DrawSetScene( VK_RT_Scene() );
 	VK_TimeEnd( time );
+}
+
+// After the shadows' pause: the passes resolve the colour again (if the pause did not come, the colour is resolved
+// when it is read, VK_ResolveColor)
+void VK_ShadowPauseDone( void )
+{
+	vk.skipColorResolve = false;
 }
 
 void RB_RayTracedShadowsApply( const shadowMapCaster_t *casters, int numCasters, const float *xyz, int numPoints,
@@ -1399,23 +1426,64 @@ void RB_RayTracedShadowsApply( const shadowMapCaster_t *casters, int numCasters,
 	const uint32_t count = (uint32_t)numCasters;
 	memcpy( push + 24, &address, sizeof( address ) );
 	memcpy( push + 26, &count, sizeof( count ) );
+	// Only where a shadow can fall: the part of the view the casters' areas cover (their rect, 0 to 1 from the bottom
+	// left), the rest white (no shadow). The traced image is r_rtScale of the view (RtShadowSize).
+	float cover[4] = { 1.0f, 1.0f, 0.0f, 0.0f };
+	for ( int i = 0; i < numCasters; i++ )
+	{
+		cover[0] = Q_min( cover[0], casters[i].rect[0] );
+		cover[1] = Q_min( cover[1], casters[i].rect[1] );
+		cover[2] = Q_max( cover[2], casters[i].rect[2] );
+		cover[3] = Q_max( cover[3], casters[i].rect[3] );
+	}
+	if ( cover[2] <= cover[0] || cover[3] <= cover[1] )
+	{
+		return;	// (no shadow on the view: nothing darkened)
+	}
+	// the pixels of an image this size the cover takes, with a margin of pixels (the image's rows go down from the top)
+	auto coverArea = [&cover]( const postImage_t *image, int margin ) {
+		const int x0 = Q_max( (int)floorf( cover[0] * image->width ) - margin, 0 );
+		const int x1 = Q_min( (int)ceilf( cover[2] * image->width ) + margin, image->width );
+		const int y0 = Q_max( (int)floorf( ( 1.0f - cover[3] ) * image->height ) - margin, 0 );
+		const int y1 = Q_min( (int)ceilf( ( 1.0f - cover[1] ) * image->height ) + margin, image->height );
+		VkRect2D area = { { x0, y0 }, { (uint32_t)Q_max( x1 - x0, 1 ), (uint32_t)Q_max( y1 - y0, 1 ) } };
+		return area;
+	};
+
 	time = VK_TimeBegin( "rt trace" );
-	RunPass( PASS_RT_SHADOW, &post.rtShadow, false, inputs, push, 28, NULL, scene );
+	VkRect2D area = coverArea( &post.rtShadow, 1 );
+	RunPass( PASS_RT_SHADOW, &post.rtShadow, false, inputs, push, 28, &area, scene, true );
 	VK_TimeEnd( time );
 
-	// the few rays a pixel has, blurred along the surfaces (the blur of the ambient occlusion)
+	// the few rays a pixel has, blurred along the surfaces (the blur of the ambient occlusion), at the traced size; the
+	// view's own size after, by the depth (post_rt_upsample.frag)
 	float blur[16] = {
 		proj[0], proj[5], proj[8], proj[9],
-		proj[10], proj[14], (float)width, (float)height,
+		proj[10], proj[14], (float)post.rtShadow.width, (float)post.rtShadow.height,
 		1.0f, 0.0f, 0.0f, 0.0f,
 		(float)width / vk.width, (float)height / vk.height, (float)x / vk.width, (float)( vk.height - ( y + height ) ) / vk.height };
 	time = VK_TimeBegin( "rt blur" );
+	area = coverArea( &post.rtShadow, 5 );	// (the blur reaches 4 pixels)
 	inputs[1] = Input( &post.rtShadow );
-	RunPass( PASS_SSAO_BLUR, &post.aoB, false, inputs, blur );
+	RunPass( PASS_SSAO_BLUR, &post.rtBlur, false, inputs, blur, 16, &area, VK_NULL_HANDLE, true );
 	blur[8] = 0.0f;
 	blur[9] = 1.0f;
-	inputs[1] = Input( &post.aoB );
-	RunPass( PASS_SSAO_BLUR, &post.shadow, false, inputs, blur );
+	inputs[1] = Input( &post.rtBlur );
+	const bool fullSize = post.rtShadow.width == post.shadow.width && post.rtShadow.height == post.shadow.height;
+	RunPass( PASS_SSAO_BLUR, fullSize ? &post.shadow : &post.rtShadow, false, inputs, blur, 16, &area, VK_NULL_HANDLE, true );
+	VK_TimeEnd( time );
+	time = fullSize ? -1 : VK_TimeBegin( "rt upsample" );
+	const float upsample[16] = {
+		proj[0], proj[5], proj[8], proj[9],
+		proj[10], proj[14], 0.0f, 0.0f,
+		(float)width / vk.width, (float)height / vk.height, (float)x / vk.width, (float)( vk.height - ( y + height ) ) / vk.height,
+		(float)post.rtShadow.width, (float)post.rtShadow.height, 1.0f / post.rtShadow.width, 1.0f / post.rtShadow.height };
+	if ( !fullSize )
+	{
+		area = coverArea( &post.shadow, 8 );
+		inputs[1] = Input( &post.rtShadow );
+		RunPass( PASS_RT_UPSAMPLE, &post.shadow, false, inputs, upsample, 16, &area, VK_NULL_HANDLE, true );
+	}
 	VK_TimeEnd( time );
 
 	Barrier( vk.depthImage, depthAspects, VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL,

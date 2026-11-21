@@ -286,7 +286,16 @@ static void VK_BeginRenderPass( bool clear )
 	clearValues[1].depthStencil.stencil = (uint32_t)vk.clearStencil;
 
 	VkRenderPassBeginInfo begin = { VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO };
-	begin.renderPass = clear ? vk.renderPassClear : vk.renderPassLoad;
+	const bool depthOnly = vk.skipColorResolve && vk.renderPassClearDepthOnly;
+	if ( depthOnly )
+	{
+		begin.renderPass = clear ? vk.renderPassClearDepthOnly : vk.renderPassLoadDepthOnly;
+	}
+	else
+	{
+		begin.renderPass = clear ? vk.renderPassClear : vk.renderPassLoad;
+	}
+	vk.passResolvesColor = !depthOnly;
 	begin.framebuffer = vk.framebuffer;
 	begin.renderArea.extent.width = (uint32_t)vk.width;
 	begin.renderArea.extent.height = (uint32_t)vk.height;
@@ -381,7 +390,49 @@ void VK_EndRenderPass( void )
 	{
 		vkCmdEndRenderPass( vk.cmd );
 		vk.inRenderPass = false;
+		vk.colorStale = !vk.passResolvesColor;	// (a pass that resolves the colour does it for the whole frame)
 	}
+}
+
+/*
+=================
+VK_ResolveColor
+
+Ends the pass, and brings vk.colorImage up to what was drawn: after a pass that resolved only the depth (the shadows'
+pause, vk.skipColorResolve), the multisampled colour is resolved into it now. For whatever reads the colour.
+=================
+*/
+void VK_ResolveColor( void )
+{
+	VK_EndRenderPass();
+	if ( !vk.colorStale )
+	{
+		return;
+	}
+	VK_ImageBarrier( vk.cmd, vk.msaaColorImage, VK_IMAGE_ASPECT_COLOR_BIT,
+		VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+		VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_READ_BIT );
+	VK_ImageBarrier( vk.cmd, vk.colorImage, VK_IMAGE_ASPECT_COLOR_BIT,
+		VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+		VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_TRANSFER_READ_BIT,
+		VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT );
+	VkImageResolve region = {};
+	region.srcSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+	region.srcSubresource.layerCount = 1;
+	region.dstSubresource = region.srcSubresource;
+	region.extent.width = (uint32_t)vk.width;
+	region.extent.height = (uint32_t)vk.height;
+	region.extent.depth = 1;
+	vkCmdResolveImage( vk.cmd, vk.msaaColorImage, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, vk.colorImage, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region );
+	VK_ImageBarrier( vk.cmd, vk.msaaColorImage, VK_IMAGE_ASPECT_COLOR_BIT,
+		VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+		VK_PIPELINE_STAGE_TRANSFER_BIT, 0, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
+		VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT );
+	VK_ImageBarrier( vk.cmd, vk.colorImage, VK_IMAGE_ASPECT_COLOR_BIT,
+		VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+		VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT | VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
+		VK_ACCESS_TRANSFER_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT );
+	vk.colorStale = false;
 }
 
 /*
@@ -481,7 +532,7 @@ Replaces ri.WIN_Present: blits the render target to the swapchain image and show
 void VK_PresentFrame( window_t *window )
 {
 	VK_EnsureFrame();
-	VK_EndRenderPass();
+	VK_ResolveColor();
 	VK_FlushUploads( false );
 	VK_FlaresCopy();
 
@@ -685,7 +736,7 @@ void VK_ReadPixels( int x, int y, int width, int height, GLenum format, GLenum t
 	}
 
 	VK_EnsureFrame();
-	VK_EndRenderPass();
+	VK_ResolveColor();
 
 	const VkDeviceSize size = (VkDeviceSize)width * height * 4;
 	EnsureReadback( size );

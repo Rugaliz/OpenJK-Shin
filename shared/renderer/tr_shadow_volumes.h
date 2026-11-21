@@ -170,6 +170,11 @@ static int RB_ShadowMode( void )
 	return 2;
 }
 
+qboolean RB_ShadowsPause( void )
+{
+	return RB_ShadowMode() >= 4 ? qtrue : qfalse;
+}
+
 // RB_ShadowFinish darkens the view: the light passes of the opaque surfaces wait for it (RB_DrawDeferredDlights)
 qboolean RB_ShadowsDarken( void )
 {
@@ -1083,6 +1088,69 @@ static void RB_ShadowRtArea( shadowMapCaster_t *e, const vec3_t mins, const vec3
 	e->area[2] = e->area[3] = 1.0f;
 }
 
+// Where on the view a world box can be (rect as RB_ShadowMapRect: 0 to 1 from the bottom left), all of the view if a
+// corner of it is behind the eye; grown by the box rect already holds (rect[2] < rect[0]: none yet)
+static void RB_ShadowBoxRect( const vec3_t mins, const vec3_t maxs, float rect[4] )
+{
+	const float *m = backEnd.viewParms.world.modelMatrix;
+	const float *p = backEnd.viewParms.projectionMatrix;
+
+	for ( int k = 0; k < 8; k++ ) {
+		const vec3_t w = { ( k & 1 ) ? maxs[0] : mins[0], ( k & 2 ) ? maxs[1] : mins[1], ( k & 4 ) ? maxs[2] : mins[2] };
+		vec3_t e;
+		for ( int i = 0; i < 3; i++ ) {
+			e[i] = m[i] * w[0] + m[4 + i] * w[1] + m[8 + i] * w[2] + m[12 + i];
+		}
+		const float cw = p[3] * e[0] + p[7] * e[1] + p[11] * e[2] + p[15];
+		if ( cw < 1.0f ) {
+			rect[0] = rect[1] = 0.0f;
+			rect[2] = rect[3] = 1.0f;
+			return;
+		}
+		const float x = 0.5f + 0.5f * ( p[0] * e[0] + p[4] * e[1] + p[8] * e[2] + p[12] ) / cw;
+		const float y = 0.5f + 0.5f * ( p[1] * e[0] + p[5] * e[1] + p[9] * e[2] + p[13] ) / cw;
+		rect[0] = Q_min( rect[0], x ); rect[1] = Q_min( rect[1], y );
+		rect[2] = Q_max( rect[2], x ); rect[3] = Q_max( rect[3], y );
+	}
+	for ( int i = 0; i < 4; i++ ) {
+		rect[i] = Com_Clamp( 0.0f, 1.0f, rect[i] );
+	}
+}
+
+// Where on the view the ray traced shadow of a caster (its box) can fall: the box, and the box carried away from the
+// light down to SHADOW_RT_BELOW under its floor (from a lamp at light: at most 4 times as far, as RB_ShadowRtArea
+// magnifies; along a direction L towards the light: as far as it takes). All of the view for a lamp no higher than
+// the top of the caster (its shadow goes up as well).
+static void RB_ShadowRtRect( const vec3_t mins, const vec3_t maxs, float floorZ, const float *light, const float *L, float rect[4] )
+{
+	rect[0] = rect[1] = 1.0f;
+	rect[2] = rect[3] = 0.0f;
+	if ( light && light[2] <= maxs[2] ) {
+		rect[0] = rect[1] = 0.0f;
+		rect[2] = rect[3] = 1.0f;
+		return;
+	}
+	const float bottom = floorZ - SHADOW_RT_BELOW;
+	vec3_t lo, hi;
+	VectorCopy( mins, lo );
+	VectorCopy( maxs, hi );
+	for ( int k = 0; k < 8; k++ ) {
+		const vec3_t c = { ( k & 1 ) ? maxs[0] : mins[0], ( k & 2 ) ? maxs[1] : mins[1], ( k & 4 ) ? maxs[2] : mins[2] };
+		vec3_t q;
+		if ( light ) {
+			const float k4 = Q_min( ( light[2] - bottom ) / Q_max( light[2] - c[2], 0.001f ), 4.0f );
+			for ( int i = 0; i < 3; i++ ) {
+				q[i] = light[i] + ( c[i] - light[i] ) * k4;
+			}
+		} else {
+			VectorMA( c, -( c[2] - bottom ) / Q_max( L[2], 0.05f ), L, q );
+		}
+		AddPointToBounds( q, lo, hi );
+	}
+	lo[2] = Q_min( lo[2], bottom );
+	RB_ShadowBoxRect( lo, hi, rect );
+}
+
 // The faded shadows of a caster in the middle mid (the character found in the last frame nearest to it, or a new one),
 // towards what they should be now (ids and darkness of numTargets); its slots hold what to draw
 static const shadowFade_t *RB_ShadowFade( const vec3_t mid, const int *ids, const float *darkness, int numTargets )
@@ -1229,6 +1297,7 @@ static void RB_ShadowRtEntries( const vec3_t mins, const vec3_t maxs, float floo
 			e.light[3] = spread * 2.0f;
 			e.darkness = dark[i];
 			e.rtType = SHADOW_RT_DIRECTION;
+			RB_ShadowRtRect( mins, maxs, floorZ, NULL, L, e.rect );
 			shRtEntries.push_back( e );
 			continue;
 		}
@@ -1248,6 +1317,7 @@ static void RB_ShadowRtEntries( const vec3_t mins, const vec3_t maxs, float floo
 		const vec3_t underfoot = { mid[0], mid[1], floorZ + 24.0f };
 		e.reach = Distance( lamp->origin, underfoot );
 		e.rtType = SHADOW_RT_LAMP;
+		RB_ShadowRtRect( mins, maxs, floorZ, lamp->origin, NULL, e.rect );
 		shRtEntries.push_back( e );
 	}
 	if ( shRtEntries.size() < SHADOWMAP_MAX_RT ) {
@@ -1258,6 +1328,11 @@ static void RB_ShadowRtEntries( const vec3_t mins, const vec3_t maxs, float floo
 		e.reach = 0.5f * Distance( mins, maxs ) + SHADOW_CONTACT_REACH;	// (nothing further from its middle)
 		e.darkness = Com_Clamp( 0.0f, 0.5f, ( 1.0f - strength ) * SHADOW_CONTACT_SHARE * r_shadowStrength->value );
 		e.rtType = SHADOW_RT_CONTACT;
+		const vec3_t reachLo = { mins[0] - SHADOW_CONTACT_REACH, mins[1] - SHADOW_CONTACT_REACH, mins[2] - SHADOW_CONTACT_REACH };
+		const vec3_t reachHi = { maxs[0] + SHADOW_CONTACT_REACH, maxs[1] + SHADOW_CONTACT_REACH, maxs[2] + SHADOW_CONTACT_REACH };
+		e.rect[0] = e.rect[1] = 1.0f;
+		e.rect[2] = e.rect[3] = 0.0f;
+		RB_ShadowBoxRect( reachLo, reachHi, e.rect );
 		shRtEntries.push_back( e );
 	}
 }

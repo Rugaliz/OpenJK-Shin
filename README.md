@@ -194,9 +194,10 @@ With Ray Tracing on:
 - **Characters block that light too**, including the one holding the saber, so a duel throws the fighters' shadows
   onto the walls and floor around them.
 
-Ray tracing works at the full resolution of the screen, for smooth shadow edges with little grain; it traces its
-extra rays only where they make a difference, along the edges of shadows. (It used to have a cheaper Medium step; with
-at most two lamp shadows a character, the full quality is the only one.)
+Ray tracing traces the shadows at 75% of the screen's resolution and brings them to full size by the depth, so they
+keep to the outlines of the characters (`r_rtScale` 0.5 to 1 in the console); it traces its extra rays only where they
+make a difference, along the edges of shadows, and only where a shadow can fall. (It used to have Medium and High
+steps; with at most two lamp shadows a character, one setting is enough.)
 
 More detail on the effects and what each costs: [docs/post-processing.md](docs/post-processing.md),
 [docs/shadows.md](docs/shadows.md), [docs/antialiasing.md](docs/antialiasing.md).
