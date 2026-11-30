@@ -80,11 +80,10 @@ void main()
 		float t = clamp(dot(world - l.origin.xyz, l.along.xyz) / max(dot(l.along.xyz, l.along.xyz), 1e-6), -1.0, 1.0);
 		vec3 toLight = l.origin.xyz + l.along.xyz * t - world;
 		float dist2 = dot(toLight, toLight);
-		// how much of the light the surface gets, as in dlight.frag (without the texture): no rays where it is too
-		// little to see (out of its reach, facing away, at the edge of its reach)
-		float atten = 1.0 - dist2 / (l.origin.w * l.origin.w);
-		float facing = smoothstep(0.0, 0.25, dot(n, toLight) * inversesqrt(max(dist2, 0.0001)));
-		if (atten * facing < 0.01) {
+		// no rays out of the light's reach, or where the distance leaves too little of it to see. (Not where the
+		// surface faces away: the light pass goes by the smoothed normals, which can face the light where the triangle
+		// does not, and lights a surface without normals, the terrain, from all sides.)
+		if (1.0 - dist2 / (l.origin.w * l.origin.w) < 0.002) {
 			continue;
 		}
 		float s;

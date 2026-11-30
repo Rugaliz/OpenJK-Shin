@@ -92,7 +92,8 @@ Vulkan renderer on a graphics card with ray tracing (`r_rtAvail` 1, see
 [the Vulkan renderer](vulkan-renderer.md#ray-tracing-for-shadows-in-progress)). It is a setting of its own, apart from
 Shadows: with it on, the shadows of the characters are ray traced whenever Shadows is not None, Simple included (the
 round patch under the feet and the flattened copy of `cg_shadows 3` are then not drawn: the ray traced shadow is the
-only one, in cutscenes too), and the dynamic lights get shadows whatever Shadows is. (It used to be a choice of the
+only one, in cutscenes too; not in Jedi Outcast multiplayer, where the game's own cgame draws the round patch: there
+Simple stays Simple), and the dynamic lights get shadows whatever Shadows is. (It used to be a choice of the
 Shadows row, `cg_shadows 5`; a settings file that has it is turned into Soft with Ray Tracing on. It then had two
 qualities, Medium at half the size of the view with half the rays, and High; `r_rayTracing 2`, High, is turned into 1:
 On is what High was.)
@@ -109,14 +110,16 @@ It is traced at 75% of the size of the view (`r_rtScale`, 0.5 to 1: about half t
 at that size (the blur of the ambient occlusion, which stops at edges in depth), and brought to the size of the view
 by the depth: of the four traced pixels around a pixel, those at about its depth count, so a shadow does not spill over
 the outline of a character. Only the part of the view the shadows can cover is traced (the characters' boxes, carried
-away from each light to below their floor); the rest is left alone. To read the depth, the view's drawing is paused
+away from each light to below their floor, with the soft edge, as far as a hundredth of the shadow is left); the rest
+is left alone. To read the depth, the view's drawing is paused
 (as for the shadow maps); with multisampling only the depth is resolved there, not the colour, which is resolved once
 at the end of the view as without shadows.
 
 Measured on a Radeon RX 7800 XT at 3440 x 1440 with 4x multisampling, SSAO, bloom, SMAA, light shafts and eye
 adaptation, nine Reborn around the player on mp/ffa3 (GPU times, `r_vkProfile 2`, one scene): no shadows 9.0 ms, Soft
-10.1, ray traced at 100% 15.3, at 75% 13.3, at 50% 11.9. In a lighter view of the same level (another launch):
-no shadows 3.5, Soft 3.9, ray traced 5.6 before these changes.
+10.1, ray traced at 100% 15.3, at 75% 13.3, at 50% 11.9. (Only the differences within that launch say something: the
+level puts the player at another place each time. The part of the view that is traced was smaller then, too small: it
+cut shadows off. Not measured since. What the resolve of the depth alone saves was not measured either.)
 
 **The lamps of the level.** The levels are lit by lamps (the "light" entities the map compiler lit them with), and the
 lighting of every surface was worked out from them when the level was made: it stays as it is, with the shadows the
@@ -202,10 +205,9 @@ the view (their reach against how far they are) get one channel each of an image
 frame's characters (so a fighter blocks the saber's light where they are now, from their own skin too), and brought to
 the size of the view by the depth. The light passes of those surfaces read it instead of sending rays of their own;
 other lights, and passes drawn at other times (fogged surfaces, what is see-through), still send their own.
-`r_rtLightMasks 0` makes every pass send its own rays, as before. On the Radeon RX 7800 XT at 3440 x 1440 with a lit
-saber close up, the lights' rays took 0.50 ms a frame that way (0.42 the pass, 0.08 the light passes), against 0.72
-ms with the rays in the light passes. (With more than one light, a duel, the pass should gain more, as it reads the
-depth and builds the point once for up to four lights; not measured yet.)
+`r_rtLightMasks 0` makes every pass send its own rays, as before. Whether it is faster is not established: the one run
+on a Radeon RX 7800 XT (3440 x 1440, a lit saber close up, the masks on, off, on) took 0.50 ms with them, 0.72 without,
+then 0.80 to 1.13 with them again, as the scene had changed by then.
 
 Grates, fences and foliage are flat surfaces whose texture is cut out by an alpha test (or, for see-through ones,
 blended by its alpha). For the rays they block only where the texture is there: a light behind a grate throws the

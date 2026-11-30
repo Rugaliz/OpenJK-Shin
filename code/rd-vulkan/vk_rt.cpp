@@ -1288,6 +1288,7 @@ void VK_RT_Init( void )
 
 void VK_RT_Shutdown( void )
 {
+	ri.Cvar_Set( "r_rtAvail", "0" );	// (a renderer loaded after this one may not know it: rend2)
 	VK_RT_FreeScene();	// (the device is idle)
 	VK_RT_FreeBuffer( &rtAlpha.data );
 	rtAlpha.atlasMade = false;	// (the atlas is a texture, it goes with the others)

@@ -144,6 +144,9 @@ int R_ShadowSetting( void )
 	if ( !shadows || R_MODEL_SHADOWS( shadows ) ) {
 		return shadows;
 	}
+#if defined( JK2_MODE ) && !defined( _JK2EXE )
+	return shadows;	// (Jedi Outcast multiplayer: its own cgame would draw the simple shadow under the ray traced one)
+#endif
 	if ( frame != tr.frameCount ) {	// (asked for every model surface: the cvars looked up once a frame)
 		frame = tr.frameCount;
 		rayTraced = ri.Cvar_VariableIntegerValue( "r_rayTracing" ) > 0 && ri.Cvar_VariableIntegerValue( "r_rtAvail" );
@@ -1118,36 +1121,62 @@ void R_ShadowBoxRect( const vec3_t mins, const vec3_t maxs, float rect[4] )
 }
 
 // Where on the view the ray traced shadow of a caster (its box) can fall: the box, and the box carried away from the
-// light down to SHADOW_RT_BELOW under its floor (from a lamp at light: at most 4 times as far, as RB_ShadowRtArea
-// magnifies; along a direction L towards the light: as far as it takes). All of the view for a lamp no higher than
-// the top of the caster (its shadow goes up as well).
-static void RB_ShadowRtRect( const vec3_t mins, const vec3_t maxs, float floorZ, const float *light, const float *L, float rect[4] )
+// light down to SHADOW_RT_BELOW under its floor, with the soft edge: from a lamp at light of the size radius (reach:
+// how far the caster is from it, e.reach), or along a direction L towards the light, the rays spread by spread around
+// it. A lamp's shadow is looked for as far as SHADOW_RT_FAR times its reach, where it has faded (the distance squared,
+// post_rt_shadow.frag); all of the view for a lamp no higher than the top of the caster (its shadow goes up as well).
+#define SHADOW_RT_FAR			10.0f	// (a hundredth of the shadow is left)
+#define SHADOW_RT_MARGIN		4.0f	// units around it all
+
+static void RB_ShadowRtRect( const vec3_t mins, const vec3_t maxs, float floorZ, const float *light, float radius, float reach,
+	const float *L, float spread, float rect[4] )
 {
 	rect[0] = rect[1] = 1.0f;
 	rect[2] = rect[3] = 0.0f;
-	if ( light && light[2] <= maxs[2] ) {
+	const float lowest = light ? light[2] - radius : 0.0f;	// (from the lowest point of the lamp a shadow is the longest)
+	if ( light && lowest <= maxs[2] + 1.0f ) {
 		rect[0] = rect[1] = 0.0f;
 		rect[2] = rect[3] = 1.0f;
 		return;
 	}
 	const float bottom = floorZ - SHADOW_RT_BELOW;
+	const float slope = light ? 0.0f : sqrtf( L[0] * L[0] + L[1] * L[1] );
 	vec3_t lo, hi;
 	VectorCopy( mins, lo );
 	VectorCopy( maxs, hi );
 	for ( int k = 0; k < 8; k++ ) {
 		const vec3_t c = { ( k & 1 ) ? maxs[0] : mins[0], ( k & 2 ) ? maxs[1] : mins[1], ( k & 4 ) ? maxs[2] : mins[2] };
+		const float height = Q_max( c[2] - bottom, 0.0f );
 		vec3_t q;
+		float soft;		// how far the soft edge goes around it
 		if ( light ) {
-			const float k4 = Q_min( ( light[2] - bottom ) / Q_max( light[2] - c[2], 0.001f ), 4.0f );
-			for ( int i = 0; i < 3; i++ ) {
-				q[i] = light[i] + ( c[i] - light[i] ) * k4;
+			const float times = ( lowest - bottom ) / ( lowest - c[2] );
+			for ( int i = 0; i < 2; i++ ) {
+				q[i] = light[i] + ( c[i] - light[i] ) * times;
 			}
+			soft = radius * ( times - 1.0f );
 		} else {
-			VectorMA( c, -( c[2] - bottom ) / Q_max( L[2], 0.05f ), L, q );
+			const float z = Q_max( L[2], 0.05f );
+			for ( int i = 0; i < 2; i++ ) {
+				q[i] = c[i] - L[i] / z * height;
+			}
+			soft = height * ( ( slope + spread ) / Q_max( L[2] - spread, 0.05f ) - slope / z );
 		}
-		AddPointToBounds( q, lo, hi );
+		q[2] = bottom;
+		for ( int i = 0; i < 2; i++ ) {
+			lo[i] = Q_min( lo[i], q[i] - soft );
+			hi[i] = Q_max( hi[i], q[i] + soft );
+		}
+		lo[2] = Q_min( lo[2], q[2] );
 	}
-	lo[2] = Q_min( lo[2], bottom );
+	for ( int i = 0; i < 3; i++ ) {
+		if ( light ) {
+			lo[i] = Q_max( lo[i], light[i] - reach * SHADOW_RT_FAR );
+			hi[i] = Q_min( hi[i], light[i] + reach * SHADOW_RT_FAR );
+		}
+		lo[i] -= SHADOW_RT_MARGIN;
+		hi[i] += SHADOW_RT_MARGIN;
+	}
 	R_ShadowBoxRect( lo, hi, rect );
 }
 
@@ -1297,7 +1326,7 @@ static void RB_ShadowRtEntries( const vec3_t mins, const vec3_t maxs, float floo
 			e.light[3] = spread * 2.0f;
 			e.darkness = dark[i];
 			e.rtType = SHADOW_RT_DIRECTION;
-			RB_ShadowRtRect( mins, maxs, floorZ, NULL, L, e.rect );
+			RB_ShadowRtRect( mins, maxs, floorZ, NULL, 0.0f, 0.0f, L, e.light[3], e.rect );
 			shRtEntries.push_back( e );
 			continue;
 		}
@@ -1317,7 +1346,7 @@ static void RB_ShadowRtEntries( const vec3_t mins, const vec3_t maxs, float floo
 		const vec3_t underfoot = { mid[0], mid[1], floorZ + 24.0f };
 		e.reach = Distance( lamp->origin, underfoot );
 		e.rtType = SHADOW_RT_LAMP;
-		RB_ShadowRtRect( mins, maxs, floorZ, lamp->origin, NULL, e.rect );
+		RB_ShadowRtRect( mins, maxs, floorZ, lamp->origin, lamp->radius, e.reach, NULL, 0.0f, e.rect );
 		shRtEntries.push_back( e );
 	}
 	if ( shRtEntries.size() < SHADOWMAP_MAX_RT ) {
