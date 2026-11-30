@@ -27,6 +27,7 @@ vkCmdEndRenderPass
 vkCmdPipelineBarrier
 vkCmdPushConstants
 vkCmdResetQueryPool
+vkCmdResolveImage
 vkCmdSetDepthBias
 vkCmdSetScissor
 vkCmdSetStencilCompareMask
